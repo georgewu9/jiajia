@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../../../app/i18n.dart';
+import 'garden_data.dart';
 import 'model_assets.dart';
 
 /// 户型领域模型。单位：米。坐标为 2D 平面（y 向下为正，与画布一致）。
@@ -487,18 +488,35 @@ class FloorPlan {
   final Map<String, Wall> walls = {};
   final Map<String, Opening> openings = {};
   final Map<String, FurnitureItem> items = {};
+
+  /// v0.2.0 庭院（可选）。null = 纯室内户型（旧文件、未开庭院）——
+  /// 序列化时**不写** `garden` 键，旧文件字节零变化。
+  Garden? garden;
+
+  /// v0.2.0 庭院物品（id → 件，mm）。旧文件无 `gardenItems` 键 → 空表。
+  /// 与室内 [items] 完全独立：不参与房间闭合/面积/3D 家具渲染。
+  final Map<String, GardenItem> gardenItems = {};
+
   int _seq = 1;
 
   String newId(String p) => '$p${_seq++}';
 
   /// three.js / 持久化 用的扁平 JSON。
   Map<String, dynamic> toJson() {
-    return {
+    final j = <String, dynamic>{
       'name': name,
       'walls': walls.values.map((w) => w.toJson()).toList(),
       'openings': openings.values.map((o) => o.toJson()).toList(),
       'items': items.values.map((i) => i.toJson()).toList(),
     };
+    // v0.2.0：庭院键只在**有数据**时出现 —— 纯室内户型的输出字节与
+    // v0.1.51 逐字节一致（旧文件回归靠这条钉住）。
+    final g = garden;
+    if (g != null) j['garden'] = g.toJson();
+    if (gardenItems.isNotEmpty) {
+      j['gardenItems'] = [for (final it in gardenItems.values) it.toJson()];
+    }
+    return j;
   }
 
   String toJsonString() => jsonEncode(toJson());
@@ -604,6 +622,28 @@ class FloorPlan {
         lib: i['lib'] as String?,
       );
       p._seq = p.maxSeq(p._seq, i['id'] as String, 'i');
+    }
+    // v0.2.0 庭院：整块宽容解析。旧文件无键 → garden=null / 空表（零行为变化，
+    // 解析路径与 v0.1.51 完全一致）；新文件结构坏 → 丢庭院块，室内照常打开
+    // （与上面「未知 kind 跳过」同一条：一条脏数据不毁整份户型）。
+    try {
+      p.garden = Garden.tryParse(j['garden']);
+    } catch (_) {
+      p.garden = null;
+    }
+    final rawGardenItems = j['gardenItems'];
+    if (rawGardenItems is List) {
+      for (final raw in rawGardenItems) {
+        GardenItem? gi;
+        try {
+          gi = GardenItem.tryParse(raw);
+        } catch (_) {
+          gi = null; // 形状意外（非对象/字段类型错）→ 跳过该件
+        }
+        if (gi == null) continue; // 未知 type / 缺 id → 跳过该件
+        p.gardenItems[gi.id] = gi;
+        p._seq = p.maxSeq(p._seq, gi.id, 'g');
+      }
     }
     return p;
   }
