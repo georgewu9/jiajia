@@ -26,15 +26,21 @@ enum GardenGround {
       v == 'paving' ? GardenGround.paving : GardenGround.lawn;
 }
 
-/// 庭院物品类型（P1 四型）。
+/// 庭院物品类型（P1 四型 + P3 三型）。
 ///
 /// 未知类型 → 解析为 null、调用方跳过该件（一条脏数据不毁整份户型，
 /// 与 [FurnitureKind] 未知 kind 的处理同一条原则）。
+/// 同一机制保证老版本 app 读到 P3 的 water/pavilion/fireplace 只跳过该件。
 enum GardenItemType {
   lawn,
   hedge,
   tree,
-  flowerBed;
+  flowerBed,
+
+  // P3：水景 / 茶亭 / 壁炉（无 variant，形态由固定低模决定）
+  water,
+  pavilion,
+  fireplace;
 
   static GardenItemType? parse(Object? v) {
     for (final t in values) {
@@ -132,6 +138,28 @@ class GardenRect {
   }
 }
 
+/// 混铺子区域（P3）：主区域 `area` 内的一块地面。
+///
+/// JSON 是**扁平**形状 `{x,y,w,h,ground}`（比嵌套 rect 省一层键；与主
+/// `area` 同口径）。列表顺序 = 绘制顺序：后画的盖在先画的上面。
+/// 子区域只做渲染分层 —— 墙体碰撞、物品允许范围仍以主 area 为准。
+class GardenArea {
+  final GardenRect rect;
+  GardenGround ground;
+
+  GardenArea({required this.rect, this.ground = GardenGround.lawn});
+
+  Map<String, dynamic> toJson() => {...rect.toJson(), 'ground': ground.name};
+
+  /// 宽容解析：rect 坏（缺键/非正尺寸）→ null（跳过该块）；
+  /// 未知 ground → 降级 lawn（与 [GardenGround.parse] 同一条口径）。
+  static GardenArea? tryParse(Object? v) {
+    final rect = GardenRect.tryParse(v);
+    if (rect == null) return null;
+    return GardenArea(rect: rect, ground: GardenGround.parse((v as Map)['ground']));
+  }
+}
+
 /// 折线顶点（mm）。JSON 是 `[x, y]` 二元组（步道/铺装共用）。
 class GardenPoint {
   final double xMm;
@@ -203,13 +231,25 @@ class Garden {
   GardenGround ground;
   final List<GardenPath> paths;
 
+  /// P3 混铺子区域（有序 = 绘制顺序）。空列表 → 序列化不写 `areas` 键，
+  /// 旧文件字节零变化。
+  final List<GardenArea> areas;
+
   Garden({
     required this.area,
     this.ground = GardenGround.lawn,
     List<GardenPath>? paths,
-  }) : paths = paths ?? <GardenPath>[];
+    List<GardenArea>? areas,
+  })  : paths = paths ?? <GardenPath>[],
+        areas = areas ?? <GardenArea>[];
 
   bool contains(num xMm, num yMm) => area.containsPoint(xMm, yMm);
+
+  /// 主区域内的全部地面块（主块在前，子块按绘制顺序在后）。
+  List<GardenArea> get groundLayers => [
+        GardenArea(rect: area, ground: ground),
+        ...areas,
+      ];
 
   /// 步道总长（mm）。
   double get pathLengthMm =>
@@ -219,6 +259,9 @@ class Garden {
         'area': area.toJson(),
         'ground': ground.name,
         'paths': [for (final p in paths) p.toJson()],
+        // 有数据才写键（P0 铁律）：无混铺的旧文件输出字节不变。
+        if (areas.isNotEmpty)
+          'areas': [for (final a in areas) a.toJson()],
       };
 
   /// 宽容解析：`garden` 缺失（旧文件）、不是对象、area 坏 → null。
@@ -235,7 +278,26 @@ class Garden {
         if (gp != null) paths.add(gp);
       }
     }
-    return Garden(area: area, ground: GardenGround.parse(v['ground']), paths: paths);
+    // P3 混铺：非列表/坏块跳过，未知 ground 降级 lawn；其余照常。
+    final areas = <GardenArea>[];
+    final rawAreas = v['areas'];
+    if (rawAreas is List) {
+      for (final a in rawAreas) {
+        GardenArea? ga;
+        try {
+          ga = GardenArea.tryParse(a);
+        } catch (_) {
+          ga = null;
+        }
+        if (ga != null) areas.add(ga);
+      }
+    }
+    return Garden(
+      area: area,
+      ground: GardenGround.parse(v['ground']),
+      paths: paths,
+      areas: areas,
+    );
   }
 }
 
@@ -278,6 +340,21 @@ class GardenItem {
   });
 
   double get footprintMm2 => lMm * wMm;
+
+  /// 同件挪到底面中心 (x, y)（3D 拖拽回写用；其余字段原样保留）。
+  GardenItem movedTo(double x, double y) => GardenItem(
+        id: id,
+        type: type,
+        variant: variant,
+        lMm: lMm,
+        wMm: wMm,
+        hMm: hMm,
+        xMm: x,
+        yMm: y,
+        rotDeg: rotDeg,
+        mat: mat,
+        matColor: matColor,
+      );
 
   /// 放置约束（P1 绘制时校验）：件中心落在庭院区域内。
   bool centerInside(GardenRect area) => area.containsPoint(xMm, yMm);

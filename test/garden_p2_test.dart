@@ -94,11 +94,12 @@ void main() {
       expect(json.keys.any((k) => k.toLowerCase().contains('image')), false);
     });
 
-    testWidgets('取色失败（取消/读图失败）→ 面板提示 + 回退色板色', (tester) async {
+    testWidgets('取色失败（读图失败）→ 面板提示 + 回退色板色', (tester) async {
       final container = await pumpGarden(
         tester,
         seed: seedAreaItem,
-        photoPick: () async => null,
+        // P3 起 null = 用户取消（静默）；失败用 fromImage=false 的兜底结果表示
+        photoPick: () async => const PhotoColor.fallback(0xFF9A9A94),
       );
       await tester.tap(find.widgetWithText(ActionChip, '物品'));
       await tester.pump();

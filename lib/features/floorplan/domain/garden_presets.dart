@@ -22,6 +22,12 @@ import 'garden_data.dart';
       GardenItemType.tree => (lMm: 300, wMm: 300, hMm: 4500),
       // 花境：1.2m×60cm 种植带、30cm 高
       GardenItemType.flowerBed => (lMm: 1200, wMm: 600, hMm: 300),
+      // P3 水景：2m×1.5m 水池、30cm 带沿（池沿高 = 高）
+      GardenItemType.water => (lMm: 2000, wMm: 1500, hMm: 300),
+      // P3 茶亭：3m×3m 四柱、3.5m 到顶（坡顶最高点）
+      GardenItemType.pavilion => (lMm: 3000, wMm: 3000, hMm: 3500),
+      // P3 壁炉：1m 宽×50cm 深、1m 高（户外落地壁炉）
+      GardenItemType.fireplace => (lMm: 1000, wMm: 500, hMm: 1000),
     };
 
 /// 尺寸输入合法区间（mm）：UI 校验收敛在这里，避免 0/负值进模型。
@@ -46,6 +52,12 @@ const Map<GardenItemType, List<int>> kGardenPalette = {
     0xFFF2F2F2,
     0xFF8B6F4E,
   ],
+  // P3 水景：水蓝 / 浅水蓝 / 石灰(池沿) / 深水蓝
+  GardenItemType.water: [0xFF3F8FB0, 0xFF6FA8C4, 0xFF9A9A94, 0xFF2F6F8A],
+  // P3 茶亭：瓦灰(顶·主色) / 木棕(柱) / 深木 / 石灰(台基)
+  GardenItemType.pavilion: [0xFF7D7A72, 0xFF8B6F4E, 0xFF6E5439, 0xFF9A9A94],
+  // P3 壁炉：石灰(炉体) / 砖红 / 深灰(火膛) / 木棕
+  GardenItemType.fireplace: [0xFF9A9A94, 0xFFA3573F, 0xFF5F5B56, 0xFF8B6F4E],
 };
 
 /// 该类型色板。

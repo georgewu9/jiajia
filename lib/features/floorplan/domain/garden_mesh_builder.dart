@@ -97,6 +97,9 @@ class GardenMesh {
         GardenItemType.hedge => 'body',
         GardenItemType.tree => 'crown',
         GardenItemType.flowerBed => 'bed',
+        GardenItemType.water => 'water',
+        GardenItemType.pavilion => 'roof',
+        GardenItemType.fireplace => 'body',
       };
 
   /// 展开成 3D 预览三角形（面法线 = 逆时针叉积，归一化）。
@@ -193,6 +196,9 @@ class GardenMesh {
       GardenItemType.hedge => '绿篱',
       GardenItemType.tree => '庭院树',
       GardenItemType.flowerBed => '花境',
+      GardenItemType.water => '水景',
+      GardenItemType.pavilion => '茶亭',
+      GardenItemType.fireplace => '壁炉',
     };
     final v = switch (variant) {
       GardenVariants.conifer => '·针叶',
@@ -211,6 +217,9 @@ class GardenMesh {
       GardenItemType.hedge => 'Hedge',
       GardenItemType.tree => 'Garden tree',
       GardenItemType.flowerBed => 'Flower bed',
+      GardenItemType.water => 'Water feature',
+      GardenItemType.pavilion => 'Tea pavilion',
+      GardenItemType.fireplace => 'Fireplace',
     };
     final v = switch (variant) {
       GardenVariants.conifer => ' (conifer)',
@@ -426,6 +435,20 @@ GardenMesh buildGardenMesh({
       colors['frame'] = wood;
       colors['bed'] = pal[0];
       colors['dot'] = pal.length > 1 ? pal[1] : pal[0];
+    case GardenItemType.water:
+      _buildWater(geo, lM, wM, hM, pal);
+      colors['water'] = pal[0];
+      colors['rim'] = pal.length > 2 ? pal[2] : pal[0];
+    case GardenItemType.pavilion:
+      _buildPavilion(geo, lM, wM, hM, pal);
+      colors['roof'] = pal[0];
+      colors['post'] = pal.length > 1 ? pal[1] : pal[0];
+      colors['base'] = pal.length > 3 ? pal[3] : pal[0];
+    case GardenItemType.fireplace:
+      _buildFireplace(geo, lM, wM, hM, pal);
+      colors['body'] = pal[0];
+      colors['fire'] = pal.length > 2 ? pal[2] : pal[0];
+      colors['hearth'] = pal.length > 1 ? pal[1] : pal[0];
   }
 
   return GardenMesh(
@@ -567,6 +590,84 @@ void _buildFlowerBed(_Geo g, double l, double w, double h, List<int> pal) {
       r: dotR,
       lat: 3, lon: 4, role: 'dot',
     );
+  }
+}
+
+/// P3 水景：四条池沿（box）+ 静水薄板（纯色，不做水 shader —— 设计锁定）。
+///
+/// 水位略低于沿顶：远看是「有水的池子」，近看沿口有厚度。
+void _buildWater(_Geo g, double l, double w, double h, List<int> pal) {
+  final rim = math.max(0.04, math.min(0.20, math.min(l, w) * 0.08)); // 池沿宽
+  final rimH = math.max(0.05, math.min(h, 0.45));
+  final innerL = math.max(0.05, l - 2 * rim);
+  final innerW = math.max(0.05, w - 2 * rim);
+  // 前后两条整宽，左右两条只补内段（避免四角重叠两次）
+  g.box(0, rimH / 2, -w / 2 + rim / 2, l, rimH, rim, 'rim');
+  g.box(0, rimH / 2, w / 2 - rim / 2, l, rimH, rim, 'rim');
+  g.box(-l / 2 + rim / 2, rimH / 2, 0, rim, rimH, innerW, 'rim');
+  g.box(l / 2 - rim / 2, rimH / 2, 0, rim, rimH, innerW, 'rim');
+  // 静水面：贴在池底上方（高 = 沿高的 72%），无波浪、无透明
+  g.box(0, rimH * 0.72, 0, innerL, 0.02, innerW, 'water');
+}
+
+/// P3 茶亭：台基 + 四柱 + 四坡顶（檐板出挑 4%）。
+void _buildPavilion(_Geo g, double l, double w, double h, List<int> pal) {
+  final baseH = math.max(0.04, math.min(0.12, h * 0.03));
+  g.box(0, baseH / 2, 0, l, baseH, w, 'base');
+  final postR = math.max(0.06, math.min(0.16, math.min(l, w) * 0.035));
+  final postH = math.max(0.3, h * 0.80);
+  final inset = math.max(postR, math.min(l, w) * 0.06);
+  for (final sx in const [-1.0, 1.0]) {
+    for (final sz in const [-1.0, 1.0]) {
+      g.box(
+        sx * (l / 2 - inset),
+        baseH + postH / 2,
+        sz * (w / 2 - inset),
+        postR,
+        postH,
+        postR,
+        'post',
+      );
+    }
+  }
+  final eaveY = baseH + postH;
+  final rl = l * 1.04, rw = w * 1.04; // 出檐
+  const thick = 0.06;
+  g.box(0, eaveY + thick / 2, 0, rl, thick, rw, 'roof'); // 檐板
+  final roofBase = eaveY + thick;
+  final apexY = math.max(roofBase + 0.05, h);
+  _pyramidRoof(g, rl / 2, rw / 2, roofBase, apexY);
+}
+
+/// 四坡顶：檐口 4 角 + 顶点（4 三角），顶点落在声明高度 h。
+void _pyramidRoof(_Geo g, double hx, double hz, double y0, double y1) {
+  final a = g._vert(-hx, y0, -hz);
+  final b = g._vert(hx, y0, -hz);
+  final c = g._vert(hx, y0, hz);
+  final d = g._vert(-hx, y0, hz);
+  final apex = g._vert(0, y1, 0);
+  g.tri(a, b, apex, 'roof');
+  g.tri(b, c, apex, 'roof');
+  g.tri(c, d, apex, 'roof');
+  g.tri(d, a, apex, 'roof');
+}
+
+/// P3 壁炉：炉体 + 火膛内凹（暗色面板）+ 炉台基座 + 顶部烟道。
+void _buildFireplace(_Geo g, double l, double w, double h, List<int> pal) {
+  final bodyH = math.max(0.25, h * 0.86);
+  g.box(0, bodyH / 2, 0, l, bodyH, w, 'body');
+  // 火膛：前脸（-z）一块暗色开口，再往里一层更暗更小的内腔
+  final fw = l * 0.62;
+  final fh = bodyH * 0.52;
+  final fy = bodyH * 0.42;
+  g.box(0, fy, -w / 2 + 0.02, fw, fh, 0.04, 'fire');
+  g.box(0, fy, -w / 2 - 0.015, fw * 0.88, fh * 0.86, 0.05, 'fire');
+  // 炉台：落地石台（不超出声明占地——LWH 是物品占地口径）
+  g.box(0, 0.04, 0, l, 0.08, w, 'hearth');
+  // 烟道：顶部收窄，保证总高 = h
+  final chH = h - bodyH;
+  if (chH > 0.05) {
+    g.box(0, bodyH + chH / 2, w * 0.10, l * 0.45, chH, w * 0.55, 'body');
   }
 }
 

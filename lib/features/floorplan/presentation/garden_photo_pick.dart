@@ -20,7 +20,9 @@ const int kGardenPhotoDecodeWidth = 96;
 
 /// 打开系统选图（相册或相机）并取主色。
 ///
-/// 返回 null = 用户取消 / 读图失败 / 图片全透明 —— 调用方保持色板色并提示。
+/// 返回口径（P3 明确区分，UI 据此决定「静默」还是「提示」）：
+///  · `null` = **用户取消选图**（pickImage 返回 null）→ 调用方静默保持色板色；
+///  · [PhotoColor.fromImage] == false = 选了图但读不出/取色失败 → 面板内提示。
 /// [source] 默认相册（相机在真机没有 CAMERA 权限也能拉起系统相机 app，
 /// 但为免误触，UI 只暴露相册入口；需要拍照时把 source 传 camera）。
 Future<PhotoColor?> pickGardenPhotoColor({
@@ -29,16 +31,26 @@ Future<PhotoColor?> pickGardenPhotoColor({
   int targetWidth = kGardenPhotoDecodeWidth,
 }) async {
   final p = picker ?? ImagePicker();
+  XFile? file;
   try {
-    final XFile? file = await p.pickImage(source: source);
-    if (file == null) return null;
-    final bytes = await file.readAsBytes();
-    if (bytes.isEmpty) return null;
-    return await analyzeImageBytes(bytes, targetWidth: targetWidth);
+    file = await p.pickImage(source: source);
   } catch (_) {
-    return null;
+    return PhotoColor.fallback(kGardenPhotoFailArgb); // 通道异常 = 失败，不是取消
+  }
+  if (file == null) return null; // 用户取消 → 静默
+  try {
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) return PhotoColor.fallback(kGardenPhotoFailArgb);
+    final got = await analyzeImageBytes(bytes, targetWidth: targetWidth);
+    return got ?? PhotoColor.fallback(kGardenPhotoFailArgb);
+  } catch (_) {
+    return PhotoColor.fallback(kGardenPhotoFailArgb);
   }
 }
+
+/// 取色失败的占位色：`fromImage=false`，UI 不会把它写进 `matColor`
+/// （只用来区分「取消」与「失败」两种 null/无色结果）。
+const int kGardenPhotoFailArgb = 0xFF9A9A94;
 
 /// 编码图（JPEG/PNG/HEIC 引擎能解的）→ 主色。异常一律 null。
 ///

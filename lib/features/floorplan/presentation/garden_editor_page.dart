@@ -107,6 +107,15 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
   GardenPoint? _areaCur;
   bool _areaConflictNow = false;
 
+  /// P3 混铺：子区域画框态 / 草稿 / 选中块下标 / 新块地面。
+  /// 子区域只做渲染分层（主 area 仍是碰撞与物品边界）。
+  bool _subArmed = false;
+  GardenPoint? _subA;
+  GardenPoint? _subCur;
+  bool _subInsideNow = true;
+  int? _selSubIdx;
+  GardenGround _subGround = GardenGround.paving;
+
   /// 步道：草稿（还没「完成」） + 选中的已有步道 + 拖动中的顶点/位置。
   GardenPath? _draft;
   String? _activePathId;
@@ -260,6 +269,14 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
             _areaConflictNow = false;
             _warn = null;
           });
+        } else if (_subArmed && plan.garden != null) {
+          final p = snapPoint(w);
+          setState(() {
+            _subA = p;
+            _subCur = p;
+            _subInsideNow = true;
+            _warn = null;
+          });
         } else {
           _panning = true;
         }
@@ -315,6 +332,14 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
         _areaCur = p;
         _areaConflictNow = _areaConflicts(plan, r);
       });
+    } else if (_subA != null) {
+      final p = snapPoint(w);
+      final r = gardenRectFromDrag(_subA!, p, minMm: 500);
+      final g = plan.garden;
+      setState(() {
+        _subCur = p;
+        _subInsideNow = g == null ? false : g.area.containsRect(r);
+      });
     } else if (_dragVertex != null) {
       setState(() => _dragVertexPos = snapPoint(w));
     } else if (_dragItemId != null) {
@@ -326,6 +351,10 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
     _panning = false;
     if (_areaA != null && _areaCur != null) {
       _commitArea(plan, _areaA!, _areaCur!);
+      return;
+    }
+    if (_subA != null && _subCur != null) {
+      _commitSubArea(plan, _subA!, _subCur!);
       return;
     }
     if (_dragVertex != null && _dragVertexPos != null) {
@@ -365,6 +394,10 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
     });
     setState(() {
       _drawArmed = false;
+      _subArmed = false;
+      _subA = null;
+      _subCur = null;
+      _selSubIdx = null;
       _warn = null;
       _cam.fit(_canvasSize, plan);
     });
@@ -378,6 +411,71 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
     });
   }
 
+  // ---------------- P3 混铺子区域 ----------------
+
+  /// 拖出一个子区域（必须整块落在主区域内）。后画的叠在上面。
+  void _commitSubArea(FloorPlan plan, GardenPoint a, GardenPoint b) {
+    final r = gardenRectFromDrag(a, b, minMm: 500);
+    setState(() {
+      _subA = null;
+      _subCur = null;
+      _subInsideNow = true;
+    });
+    final garden = plan.garden;
+    if (garden == null) return;
+    if (!garden.area.containsRect(r)) {
+      _warnOnce(t('garden_sub_outside'));
+      return;
+    }
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      p.garden?.areas.add(GardenArea(rect: r, ground: _subGround));
+    });
+    final n = ref.read(editorDocProvider).plan.garden?.areas.length ?? 0;
+    setState(() {
+      _selSubIdx = n > 0 ? n - 1 : null;
+      _warn = null;
+    });
+    _toast(t('garden_sub_added'));
+  }
+
+  /// 选中块 / 待画块的地面类型：有选中块时直接改那块，否则只改「下一块」的默认。
+  void _setSubGround(GardenGround g) {
+    final idx = _selSubIdx;
+    if (idx == null) {
+      setState(() => _subGround = g);
+      return;
+    }
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final areas = p.garden?.areas;
+      if (areas == null || idx < 0 || idx >= areas.length) return;
+      areas[idx].ground = g;
+    });
+    setState(() => _subGround = g);
+  }
+
+  void _deleteSubArea(int idx) {
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final areas = p.garden?.areas;
+      if (areas == null || idx < 0 || idx >= areas.length) return;
+      areas.removeAt(idx);
+    });
+    setState(() {
+      _selSubIdx = null;
+      _warn = null;
+    });
+    _toast(t('garden_sub_deleted'));
+  }
+
+  /// 点中哪块子区域（后画的在上 → 从后往前命中）。
+  int? _hitSubArea(FloorPlan plan, GardenPoint w) {
+    final areas = plan.garden?.areas;
+    if (areas == null) return null;
+    for (var i = areas.length - 1; i >= 0; i--) {
+      if (areas[i].rect.containsPoint(w.xMm, w.yMm)) return i;
+    }
+    return null;
+  }
+
   void _clearGarden() {
     ref.read(editorDocProvider.notifier).mutate((p) {
       p.garden = null;
@@ -387,6 +485,10 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
       _draft = null;
       _activePathId = null;
       _selItemId = null;
+      _subArmed = false;
+      _subA = null;
+      _subCur = null;
+      _selSubIdx = null;
       _warn = null;
     });
     _toast(t('garden_cleared'));
@@ -591,6 +693,9 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
       GardenItemType.hedge => t('garden_item_hedge'),
       GardenItemType.tree => t('garden_item_tree'),
       GardenItemType.flowerBed => t('garden_item_flower_bed'),
+      GardenItemType.water => t('garden_item_water'),
+      GardenItemType.pavilion => t('garden_item_pavilion'),
+      GardenItemType.fireplace => t('garden_item_fireplace'),
     };
     final v = switch (it.variant) {
       GardenVariants.conifer => t('garden_variant_conifer'),
@@ -649,8 +754,10 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
     final w = _world(local);
     switch (_tool) {
       case GardenTool.area:
-        // 区域页单击不建东西（画框靠拖拽，避免误点出 1m 小框）
-        break;
+        // 区域页单击不建东西（画框靠拖拽，避免误点出 1m 小框）；
+        // P3：点中混铺子区域 → 选中（可改地面/删除）。
+        if (plan.garden == null) break;
+        setState(() => _selSubIdx = _hitSubArea(plan, w));
       case GardenTool.path:
         final area = plan.garden?.area;
         if (area == null) {
@@ -792,6 +899,10 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
                       selItemId: _selItemId,
                       dragItemId: _dragItemId,
                       dragItemPos: _dragItemPos,
+                      subDraftA: _subA,
+                      subDraftB: _subCur,
+                      subInside: _subInsideNow,
+                      selSubIdx: _selSubIdx,
                     ),
                     child: const SizedBox.expand(),
                   ),
@@ -834,6 +945,7 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
               if (_tool == GardenTool.area &&
                   garden != null &&
                   !_drawArmed &&
+                  !_subArmed &&
                   _areaA == null)
                 Positioned(
                   left: 12,
@@ -841,6 +953,20 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
                   bottom: 4,
                   child: Text(
                     t('garden_area_pan_hint'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: JiajiaColors.text3,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              if (_tool == GardenTool.area && _subArmed)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 4,
+                  child: Text(
+                    t('garden_sub_hint'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: JiajiaColors.text3,
@@ -973,6 +1099,7 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
 
   Widget _areaBar(FloorPlan plan, Garden? garden) {
     final area = garden?.area;
+    final subCount = garden?.areas.length ?? 0;
     return ListView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -989,6 +1116,30 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
                   fontSize: 11, color: JiajiaColors.text2),
             ),
           ),
+        if (garden != null) ...[
+          _subToggleChip(),
+          if (_subArmed || _selSubIdx != null) ...[
+            _subGroundChip(t('garden_ground_lawn'), GardenGround.lawn),
+            _subGroundChip(t('garden_ground_paving'), GardenGround.paving),
+          ],
+          if (_selSubIdx != null)
+            TextButton(
+              key: const ValueKey('garden_sub_delete'),
+              onPressed: () => _deleteSubArea(_selSubIdx!),
+              child: Text(
+                t('garden_sub_delete'),
+                style: const TextStyle(fontSize: 12, color: JiajiaColors.err),
+              ),
+            ),
+          if (subCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, top: 12, right: 6),
+              child: Text(
+                t('garden_sub_count', args: [subCount]),
+                style: const TextStyle(fontSize: 11, color: JiajiaColors.text2),
+              ),
+            ),
+        ],
         TextButton(
           onPressed: () => setState(() {
             _drawArmed = true;
@@ -1007,6 +1158,44 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
             ),
           ),
       ],
+    );
+  }
+
+  /// 混铺开关：开启后区域工具从「拖动平移」变成「拖出子区域」。
+  Widget _subToggleChip() {
+    final active = _subArmed;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: FilterChip(
+        key: const ValueKey('garden_sub_toggle'),
+        label: Text(t('garden_sub_area'), style: const TextStyle(fontSize: 12)),
+        selected: active,
+        onSelected: (v) => setState(() {
+          _subArmed = v;
+          _drawArmed = false;
+          if (!v) _subA = null;
+          if (!v) _subCur = null;
+        }),
+      ),
+    );
+  }
+
+  /// 子区域地面 chip（与主地面 chip 分开，避免「改子块却改了整块庭院」）。
+  Widget _subGroundChip(String label, GardenGround g) {
+    final areas = ref.read(editorDocProvider).plan.garden?.areas ??
+        const <GardenArea>[];
+    final idx = _selSubIdx;
+    final active = (idx != null && idx >= 0 && idx < areas.length)
+        ? areas[idx].ground == g
+        : _subGround == g;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        key: ValueKey('garden_sub_ground_${g.name}'),
+        label: Text(label, style: const TextStyle(fontSize: 12)),
+        selected: active,
+        onSelected: (_) => _setSubGround(g),
+      ),
     );
   }
 
@@ -1209,6 +1398,9 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
         GardenItemType.hedge => t('garden_item_hedge'),
         GardenItemType.tree => t('garden_item_tree'),
         GardenItemType.flowerBed => t('garden_item_flower_bed'),
+        GardenItemType.water => t('garden_item_water'),
+        GardenItemType.pavilion => t('garden_item_pavilion'),
+        GardenItemType.fireplace => t('garden_item_fireplace'),
       };
 
   String _variantLabel(String v) => switch (v) {
@@ -1252,7 +1444,10 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
     if (!mounted) return;
     setState(() {
       _photoBusy = false;
-      if (got == null || !got.fromImage) {
+      if (got == null) {
+        // 用户取消选图：静默保持当前色板色（不加 toast / 不亮红字，P3 锁定）
+        _photoFailed = false;
+      } else if (!got.fromImage) {
         _photoFailed = true;
       } else {
         _color = got.argb; // 落 matColor（ARGB，不存图）
@@ -1390,15 +1585,19 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
             const SizedBox(height: 10),
             Row(
               children: [
-                OutlinedButton.icon(
-                  key: const ValueKey('garden_photo_pick'),
-                  onPressed: _photoBusy ? null : _pickPhoto,
-                  icon: const Icon(Icons.photo_camera_outlined, size: 16),
-                  label: Text(
-                    _photoBusy
-                        ? t('garden_photo_busy')
-                        : t('garden_photo_pick'),
-                    style: const TextStyle(fontSize: 12),
+                Flexible(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('garden_photo_pick'),
+                    onPressed: _photoBusy ? null : _pickPhoto,
+                    icon: const Icon(Icons.photo_camera_outlined, size: 16),
+                    label: Text(
+                      _photoBusy
+                          ? t('garden_photo_busy')
+                          : t('garden_photo_pick'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1434,7 +1633,11 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => Navigator.pop(context),
-                    child: Text(t('cancel')),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: Text(t('cancel'),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1444,8 +1647,10 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
                     style: FilledButton.styleFrom(
                       backgroundColor: JiajiaColors.accent,
                       foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    child: Text(t('garden_place')),
+                    child: Text(t('garden_place'),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
               ],
@@ -1488,6 +1693,12 @@ class _GardenPainter extends CustomPainter {
   final String? dragItemId;
   final GardenPoint? dragItemPos;
 
+  /// P3 混铺：子区域草稿 + 是否在主区域内 + 选中块下标。
+  final GardenPoint? subDraftA;
+  final GardenPoint? subDraftB;
+  final bool subInside;
+  final int? selSubIdx;
+
   _GardenPainter({
     required this.plan,
     required this.cam,
@@ -1503,6 +1714,10 @@ class _GardenPainter extends CustomPainter {
     this.selItemId,
     this.dragItemId,
     this.dragItemPos,
+    this.subDraftA,
+    this.subDraftB,
+    this.subInside = true,
+    this.selSubIdx,
   });
 
   @override
@@ -1512,6 +1727,7 @@ class _GardenPainter extends CustomPainter {
     _paintWallsRef(canvas);
     final garden = plan.garden;
     if (garden != null) _paintArea(canvas, garden);
+    if (garden != null) _paintSubAreas(canvas, garden);
     if (garden != null) {
       for (final p in garden.paths) {
         _paintPath(canvas, p, active: p.id == activePathId);
@@ -1520,6 +1736,9 @@ class _GardenPainter extends CustomPainter {
     _paintItems(canvas);
     if (areaDraftA != null && areaDraftB != null) {
       _paintAreaDraft(canvas);
+    }
+    if (subDraftA != null && subDraftB != null) {
+      _paintSubDraft(canvas);
     }
     final d = draft;
     if (d != null) _paintDraftPath(canvas, d);
@@ -1572,21 +1791,30 @@ class _GardenPainter extends CustomPainter {
       );
 
   void _paintArea(Canvas canvas, Garden garden) {
-    final rect = _rectScreen(garden.area);
+    _paintGroundRect(canvas, garden.area, garden.ground);
+  }
+
+  /// 一块地面（主区域 / 混铺子区域共用）：填充 + 草坪条纹 + 描边。
+  void _paintGroundRect(
+    Canvas canvas,
+    GardenRect r,
+    GardenGround ground, {
+    bool selected = false,
+  }) {
+    final rect = _rectScreen(r);
     canvas.drawRect(
       rect,
-      Paint()..color = Color(gardenGroundFill(garden.ground)),
+      Paint()..color = Color(gardenGroundFill(ground)),
     );
     // 草坪：加一层浅条纹暗示草纹（不引入图片资源）
-    if (garden.ground == GardenGround.lawn) {
+    if (ground == GardenGround.lawn) {
       final stripe = Paint()
-        ..color = Color(gardenGroundEdge(garden.ground))
-            .withValues(alpha: 0.18)
+        ..color = Color(gardenGroundEdge(ground)).withValues(alpha: 0.18)
         ..strokeWidth = 1.5;
-      for (var x = garden.area.xMm + 400; x < garden.area.rightMm; x += 800) {
+      for (var x = r.xMm + 400; x < r.rightMm; x += 800) {
         canvas.drawLine(
-          cam.toScreen(GardenPoint(x, garden.area.yMm)),
-          cam.toScreen(GardenPoint(x, garden.area.bottomMm)),
+          cam.toScreen(GardenPoint(x, r.yMm)),
+          cam.toScreen(GardenPoint(x, r.bottomMm)),
           stripe,
         );
       }
@@ -1594,7 +1822,29 @@ class _GardenPainter extends CustomPainter {
     canvas.drawRect(
       rect,
       Paint()
-        ..color = Color(gardenGroundEdge(garden.ground))
+        ..color = selected ? JiajiaColors.sel : Color(gardenGroundEdge(ground))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = selected ? 2.5 : 2,
+    );
+  }
+
+  /// P3 混铺：按列表顺序绘制（后画的盖住先画的 = 覆盖顺序与数据一致）。
+  void _paintSubAreas(Canvas canvas, Garden garden) {
+    for (var i = 0; i < garden.areas.length; i++) {
+      final a = garden.areas[i];
+      _paintGroundRect(canvas, a.rect, a.ground, selected: selSubIdx == i);
+    }
+  }
+
+  void _paintSubDraft(Canvas canvas) {
+    final r = gardenRectFromDrag(subDraftA!, subDraftB!, minMm: 500);
+    final rect = _rectScreen(r);
+    final col = subInside ? JiajiaColors.accent : JiajiaColors.err;
+    canvas.drawRect(rect, Paint()..color = col.withValues(alpha: 0.12));
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = col
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
@@ -1721,6 +1971,14 @@ class _GardenPainter extends CustomPainter {
               strokeWidth: 1.5,
               dotCount: 4,
               dotColor: _darken(color));
+        // P3 三型：俯视剪影（水 = 池沿内水面 + 波纹；亭 = 四柱 + 坡顶对角线；
+        // 壁炉 = 炉体 + 前脸火膛暗块）。细节全在 3D，这里只保「一眼认得出」。
+        case GardenItemType.water:
+          _paintWater(canvas, center, lpx, wpx, it.rotDeg, color);
+        case GardenItemType.pavilion:
+          _paintPavilion(canvas, center, lpx, wpx, it.rotDeg, color);
+        case GardenItemType.fireplace:
+          _paintFireplace(canvas, center, lpx, wpx, it.rotDeg, color);
       }
       if (selected) {
         final fp = itemFootprintAabb(GardenItem(
@@ -1791,5 +2049,97 @@ class _GardenPainter extends CustomPainter {
   static Color _darken(Color c) {
     final hsl = HSLColor.fromColor(c);
     return hsl.withLightness((hsl.lightness * 0.62).clamp(0.0, 1.0)).toColor();
+  }
+
+  // ---------------- P3 新类型俯视剪影 ----------------
+
+  /// 在旋转后的局部坐标系里跑 [body]（lpx/wpx 已下限钳过）。
+  void _inRotated(Canvas canvas, Offset center, double lpx, double wpx,
+      double rotDeg, void Function(Rect rect) body) {
+    final l = math.max(3.0, lpx);
+    final w = math.max(3.0, wpx);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(rotDeg * math.pi / 180);
+    body(Rect.fromCenter(center: Offset.zero, width: l, height: w));
+    canvas.restore();
+  }
+
+  /// 水景：池沿框（外框填充 + 内水面）+ 两道波纹。
+  void _paintWater(
+      Canvas canvas, Offset center, double lpx, double wpx, double rot, Color c) {
+    _inRotated(canvas, center, lpx, wpx, rot, (rect) {
+      canvas.drawRect(rect, Paint()..color = c.withValues(alpha: 0.35));
+      final rim = math.max(2.0, math.min(rect.width, rect.height) * 0.10);
+      final inner = rect.deflate(rim);
+      canvas.drawRect(inner, Paint()..color = c.withValues(alpha: 0.75));
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = _darken(c)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      if (inner.height > 6) {
+        final wave = Paint()
+          ..color = _darken(c).withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1;
+        for (final t in const [0.35, 0.65]) {
+          final y = inner.top + inner.height * t;
+          canvas.drawLine(
+              Offset(inner.left + 2, y), Offset(inner.right - 2, y), wave);
+        }
+      }
+    });
+  }
+
+  /// 茶亭：四角柱点 + 坡顶对角线（对角线交汇 = 屋顶最高点俯视）。
+  void _paintPavilion(
+      Canvas canvas, Offset center, double lpx, double wpx, double rot, Color c) {
+    _inRotated(canvas, center, lpx, wpx, rot, (rect) {
+      canvas.drawRect(rect, Paint()..color = c.withValues(alpha: 0.18));
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = _darken(c)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      final roof = Paint()
+        ..color = _darken(c).withValues(alpha: 0.8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1;
+      canvas.drawLine(rect.topLeft, rect.bottomRight, roof);
+      canvas.drawLine(rect.topRight, rect.bottomLeft, roof);
+      final r = math.max(2.0, math.min(rect.width, rect.height) * 0.05);
+      for (final p in [rect.topLeft, rect.topRight, rect.bottomLeft,
+          rect.bottomRight]) {
+        canvas.drawCircle(p, r, Paint()..color = _darken(c));
+      }
+    });
+  }
+
+  /// 壁炉：炉体块 + 前脸（长边中点）火膛暗块。
+  void _paintFireplace(
+      Canvas canvas, Offset center, double lpx, double wpx, double rot, Color c) {
+    _inRotated(canvas, center, lpx, wpx, rot, (rect) {
+      canvas.drawRect(rect, Paint()..color = c.withValues(alpha: 0.55));
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = _darken(c)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      final fw = rect.width * 0.52;
+      final fh = math.max(2.0, rect.height * 0.26);
+      final fire = Rect.fromCenter(
+        center: Offset(rect.center.dx, rect.center.dy),
+        width: fw,
+        height: fh,
+      );
+      canvas.drawRect(fire, Paint()..color = _darken(c).withValues(alpha: 0.9));
+    });
   }
 }

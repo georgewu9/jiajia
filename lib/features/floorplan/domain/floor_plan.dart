@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import '../../../app/i18n.dart';
 import 'garden_data.dart';
+import 'garden_geometry.dart';
 import 'model_assets.dart';
 
 /// 户型领域模型。单位：米。坐标为 2D 平面（y 向下为正，与画布一致）。
@@ -653,6 +654,21 @@ class FloorPlan {
     if (m == null) return cur;
     final n = int.tryParse(m.group(1)!) ?? cur;
     return n >= cur ? n + 1 : cur;
+  }
+
+  /// P3：3D 侧拖拽回写 —— 落点按主区域夹住整件占地后写回（mm）。
+  ///
+  /// 3D 侧（viewer.js）已按同一 AABB 口径夹过一次；这里再夹一次是
+  /// 「数据侧最后一道」——JS 与 Dart 的浮点/取整差异不会让件悬在区外。
+  /// 返回 false = id 不存在 / 无庭院 / 区域比件还小（未写回）。
+  bool moveGardenItemInArea(String id, double xMm, double yMm) {
+    final it = gardenItems[id];
+    final area = garden?.area;
+    if (it == null || area == null) return false;
+    final moved = clampGardenItemCenter(it.movedTo(xMm, yMm), area);
+    if (!gardenItemFitsArea(moved, area)) return false;
+    gardenItems[id] = moved;
+    return true;
   }
 
   /// 一键建房间：4 面墙围合矩形（at=左上角，世界坐标 y 向下；l=长(东西)，w=宽(南北)）。

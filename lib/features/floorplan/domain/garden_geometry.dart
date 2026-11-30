@@ -233,3 +233,19 @@ GardenRect itemFootprintAabb(GardenItem it) {
 /// 但对用户是「安全侧」——不会出现半棵树悬在墙外。
 bool gardenItemFitsArea(GardenItem it, GardenRect area) =>
     area.containsRect(itemFootprintAabb(it));
+
+/// P3：把物品中心夹到「整件（含旋转占地）仍落在 [area] 内」的位置。
+///
+/// 与 2D 放置 [_fitIntoArea]（编辑器私有）同一口径：按 AABB 半宽夹；
+/// 区域比件还小时退到区域中心（调用方随后用 [gardenItemFitsArea] 判定）。
+/// 3D 拖拽回写与 2D 拖动共用这条规则，免得两边一个夹 AABB 一个夹中心。
+GardenItem clampGardenItemCenter(GardenItem it, GardenRect area) {
+  final fp = itemFootprintAabb(it);
+  final minX = area.xMm + fp.wMm / 2;
+  final maxX = area.rightMm - fp.wMm / 2;
+  final minY = area.yMm + fp.hMm / 2;
+  final maxY = area.bottomMm - fp.hMm / 2;
+  final x = minX <= maxX ? it.xMm.clamp(minX, maxX) : (area.xMm + area.rightMm) / 2;
+  final y = minY <= maxY ? it.yMm.clamp(minY, maxY) : (area.yMm + area.bottomMm) / 2;
+  return it.movedTo(x.toDouble(), y.toDouble());
+}

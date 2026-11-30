@@ -27,7 +27,8 @@
       "dp_right": '右移',
       "dp_down": '后退',
       "lib_default": '库模型',
-      "model_missing": '模型缺失'
+      "model_missing": '模型缺失',
+      "garden_selected": '已选中庭院物品 · 拖动移动'
     },
     en: {
       "hint_wait": 'Waiting for floor plan…',
@@ -41,7 +42,8 @@
       "dp_right": 'Right',
       "dp_down": 'Back',
       "lib_default": 'Model',
-      "model_missing": 'Model missing'
+      "model_missing": 'Model missing',
+      "garden_selected": 'Courtyard item selected · drag to move'
     }
   };
   var lang = 'zh';
@@ -65,6 +67,11 @@
     var h = document.getElementById('hint');
     if (!h) return;
     if (!lastPlan) { h.textContent = t('hint_wait'); return; }
+    // v0.2.0 P3：选中庭院件时提示「拖动移动」（第一视角不支持拖动，不显示）
+    if (gardenSel && gardenSel.id && mode !== 'first') {
+      h.textContent = t('garden_selected');
+      return;
+    }
     h.textContent = mode === 'first' ? t('hint_first')
         : mode === 'top' ? t('hint_top') : t('hint_orbit');
   }
@@ -174,7 +181,11 @@
     hedge: 0x4f7a3a,
     tree: 0x7fa65b,
     flowerBed: 0xd9534f,
-    flower: 0xe5c15a
+    flower: 0xe5c15a,
+    // v0.2.0 P3 三型（同样是 2D 色板的暗一档副本，别同步成 2D 值）
+    water: 0x3f7f9a,
+    pavilion: 0x7d7a72,
+    fireplace: 0x9a9a94
   };
 
   var scene = new THREE.Scene();
@@ -1076,8 +1087,22 @@
   var gardenMeshCache = {};
   // 主色 role：照片取色（i.matColor）只染这一档，其余材质保持网格自带色。
   var GARDEN_PRIMARY_ROLE = {
-    lawn: 'slab', hedge: 'body', tree: 'crown', flowerBed: 'bed'
+    lawn: 'slab', hedge: 'body', tree: 'crown', flowerBed: 'bed',
+    water: 'water', pavilion: 'roof', fireplace: 'body'
   };
+
+  // ---------- v0.2.0 P3：庭院物品选择 / 拖动 / 删除（Dart 侧按钮） ----------
+  // 交互口径：
+  //  · 只在 orbit/top 生效（first 视角拖动是转向，不抢）；
+  //  · pointerdown 命中庭院件 → 捕获指针 + 关掉 OrbitControls，避免边拖边转相机；
+  //  · 拖动投影到地面 y=0 平面 → 100mm 吸附 → 主 area 内按占地 AABB 夹；
+  //  · 松手 postMessage gardenMoved{id,x,y}（mm），Dart 再夹一次并写回文档；
+  //  · 高亮 = 强调色 0x00A88F 的 emissive tint（不换材质色）。
+  var GARDEN_SEL_TINT = 0x00a88f;
+  var gardenSel = { id: null, group: null };   // 当前选中
+  var gardenDrag = null;                        // 拖动中 {id, group, dx, dz}
+  var gardenDown = null;                        // 按下点（点击空白取消选中用）
+  var GARDEN_SNAP_MM = 100;                     // 与 Dart kGardenSnapMm 同值
 
   function gardenMeshKeyOf(i) {
     return (i.type || '') + '|' + (i.variant || '') + '|' +
@@ -1231,7 +1256,7 @@
         g.position.set((i.x || 0) / 1000, 0, (i.y || 0) / 1000);
         g.rotation.y = -((i.rot || 0) * Math.PI / 180);
         g.userData = { kind: 'garden-item', type: i.type, id: i.id,
-                       mesh: mkey };
+                       mesh: mkey, gItem: i };
         return g;
       }
     }
@@ -1277,7 +1302,7 @@
         crown.scale.y = v === 'ellip' ? 1.35 : 0.85;
         g.add(crown);
       }
-    } else {
+    } else if (i.type === 'flowerBed') {
       // 花境：木棕边框 + 花色种植面 + 少量花点
       var frame = new THREE.Mesh(
           new THREE.BoxGeometry(l, h * 0.3, w),
@@ -1299,13 +1324,203 @@
             ((d % 2) - 0.5) * w * 0.4);
         g.add(dot);
       }
+    } else {
+      // P3 兜底（water/pavilion/fireplace 缺参数化网格时）：一个落地体块，
+      // 高度取条目 h —— 比渲染成花境更诚实。
+      var solid = new THREE.Mesh(new THREE.BoxGeometry(l, h, w), mat);
+      solid.position.y = h / 2;
+      g.add(solid);
     }
 
     g.position.set((i.x || 0) / 1000, 0, (i.y || 0) / 1000);
     // 与家具同约定：平面顺时针 rot → three 绕 y 取负
     g.rotation.y = -((i.rot || 0) * Math.PI / 180);
-    g.userData = { kind: 'garden-item', type: i.type, id: i.id };
+    g.userData = { kind: 'garden-item', type: i.type, id: i.id, gItem: i };
     return g;
+  }
+
+  // ---------- v0.2.0 P3：选择 / 拖动 / 高亮 ----------
+
+  function gardenItemGroups() {
+    var out = [];
+    gardenDbg.forEach(function (grp) {
+      grp.children.forEach(function (o) {
+        if (o.userData && o.userData.kind === 'garden-item') out.push(o);
+      });
+    });
+    return out;
+  }
+
+  function gardenItemOf(obj) {
+    var o = obj;
+    while (o) {
+      if (o.userData && o.userData.kind === 'garden-item') return o;
+      o = o.parent;
+    }
+    return null;
+  }
+
+  function gardenGroupById(id) {
+    if (!id) return null;
+    var all = gardenItemGroups();
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].userData.id === id) return all[i];
+    }
+    return null;
+  }
+
+  /// 选中高亮：emissive 强调色 tint（材质 clone 后再改，避免污染网格缓存）。
+  function gardenSetHighlight(group, on) {
+    if (!group) return;
+    group.traverse(function (o) {
+      if (!o.isMesh || !o.material || !o.material.emissive) return;
+      if (on) {
+        if (!o.userData.gardenHiMat) {
+          o.material = o.material.clone();
+          o.userData.gardenHiMat = true;
+        }
+        o.material.emissive.setHex(GARDEN_SEL_TINT);
+        o.material.emissiveIntensity = 0.45;
+      } else if (o.userData.gardenHiMat) {
+        o.material.emissive.setHex(0x000000);
+        o.material.emissiveIntensity = 1;
+        delete o.userData.gardenHiMat;
+      }
+    });
+  }
+
+  /// [silent] = 场景重建后恢复选中（不重复给 Dart 发消息）。
+  function gardenSelect(group, silent) {
+    if (gardenSel.group === group) return;
+    if (gardenSel.group) gardenSetHighlight(gardenSel.group, false);
+    gardenSel.group = group || null;
+    gardenSel.id = group ? group.userData.id : null;
+    if (group) gardenSetHighlight(group, true);
+    updateHint();
+    if (!silent) {
+      post(group
+        ? {
+            type: 'gardenSelected',
+            id: gardenSel.id,
+            // 物品类型字段叫 itemType：别用 type（消息类型键，同键会覆盖）
+            itemType: group.userData.type
+          }
+        : { type: 'gardenDeselected' });
+    }
+  }
+
+  /// 100mm 吸附 + 主 area 内按占地 AABB 夹（与 Dart itemFootprintAabb 同口径：
+  /// 旋转后的轴对齐外框，rot 为 90° 的倍数时与未旋转一致）。
+  function gardenClampCenter(i, xMm, yMm) {
+    var g = lastPlan && lastPlan.garden;
+    if (!g || !g.area) return [xMm, yMm];
+    var a = g.area;
+    var rad = (i.rot || 0) * Math.PI / 180;
+    var c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+    var hx = (c * (i.l || 0) + s * (i.w || 0)) / 2;
+    var hz = (s * (i.l || 0) + c * (i.w || 0)) / 2;
+    var minX = a.x + hx, maxX = a.x + a.w - hx;
+    var minY = a.y + hz, maxY = a.y + a.h - hz;
+    var x = minX <= maxX ? Math.min(maxX, Math.max(minX, xMm)) : a.x + a.w / 2;
+    var y = minY <= maxY ? Math.min(maxY, Math.max(minY, yMm)) : a.y + a.h / 2;
+    return [x, y];
+  }
+
+  function gardenPickRay(clientX, clientY) {
+    var cv = renderer.domElement;
+    var rect = cv.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    var ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1);
+    var rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, camera);
+    rc.params.Line.threshold = 0; // 线框不参与命中（EdgesGeometry 会误抢）
+    var hits = rc.intersectObjects(gardenItemGroups(), true);
+    for (var i = 0; i < hits.length; i++) {
+      var grp = gardenItemOf(hits[i].object);
+      if (grp) return { group: grp, point: hits[i].point, ray: rc.ray };
+    }
+    return null;
+  }
+
+  var gardenPlaneY0 = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  function gardenGroundPoint(ray) {
+    var v = new THREE.Vector3();
+    return ray.intersectPlane(gardenPlaneY0, v) ? v : null;
+  }
+
+  function gardenOnPointerDown(e) {
+    if (mode === 'first') return false;
+    if (!lastPlan || !lastPlan.garden) return false;
+    // 双指缩放的第二根手指不参与点选（否则会把 pinch 手势截断）
+    if (e.isPrimary === false || gardenDrag) return false;
+    gardenDown = { x: e.clientX, y: e.clientY, moved: false };
+    var hit = gardenPickRay(e.clientX, e.clientY);
+    if (!hit) return false;
+    gardenSelect(hit.group);
+    var gp = gardenGroundPoint(hit.ray);
+    gardenDrag = gp ? {
+      group: hit.group,
+      dx: hit.group.position.x - gp.x,
+      dz: hit.group.position.z - gp.z,
+      pending: null
+    } : null;
+    if (controls) controls.enabled = false; // 别让 OrbitControls 同时转相机
+    return true;
+  }
+
+  function gardenOnPointerMove(e) {
+    if (!gardenDrag) return false;
+    if (gardenDown) {
+      var moved = Math.abs(e.clientX - gardenDown.x) +
+                  Math.abs(e.clientY - gardenDown.y);
+      if (moved > 3) gardenDown.moved = true;
+    }
+    var rect = renderer.domElement.getBoundingClientRect();
+    var ndc = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    var rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, camera);
+    var gp = gardenGroundPoint(rc.ray);
+    if (!gp) return true; // 射线平等于地面（极端视角）：保持原位
+    var i = gardenDrag.group.userData.gItem || {};
+    var xMm = (gp.x + gardenDrag.dx) * 1000;
+    var yMm = (gp.z + gardenDrag.dz) * 1000;
+    xMm = Math.round(xMm / GARDEN_SNAP_MM) * GARDEN_SNAP_MM;
+    yMm = Math.round(yMm / GARDEN_SNAP_MM) * GARDEN_SNAP_MM;
+    var c = gardenClampCenter(i, xMm, yMm);
+    gardenDrag.group.position.set(c[0] / 1000, 0, c[1] / 1000);
+    gardenDrag.pending = c;
+    return true;
+  }
+
+  function gardenOnPointerUp(e) {
+    var was = gardenDrag;
+    var wasClick = !!(gardenDown && !gardenDown.moved);
+    gardenDrag = null;
+    if (controls) controls.enabled = (mode !== 'first');
+    if (was) {
+      // 纯点选（按下即松、没移动）不发 gardenMoved —— 避免一次「原地移动」
+      // 往撤销栈里压一条空记录。
+      if (!wasClick) {
+        var c = was.pending ||
+            [was.group.position.x * 1000, was.group.position.z * 1000];
+        // Dart 侧再按同一 AABB 口径夹一次并写回文档（数据侧最后一道）
+        post({ type: 'gardenMoved', id: was.group.userData.id,
+               x: Math.round(c[0]), y: Math.round(c[1]) });
+      }
+      gardenDown = null;
+      return true;
+    }
+    // 纯点击空白 → 取消选中（拖动相机时不取消）
+    if (gardenDown && !gardenDown.moved && gardenSel.id && e) {
+      var hit = gardenPickRay(e.clientX, e.clientY);
+      if (!hit) gardenSelect(null);
+    }
+    gardenDown = null;
+    return false;
   }
 
   /// 庭院整体：地面块 + 步道 + 物品。无 garden 键 → 什么都不加（旧户型零变化）。
@@ -1331,6 +1546,21 @@
         new THREE.LineBasicMaterial({ color: GCOL.edge, transparent: true,
           opacity: 0.75 })));
 
+    // v0.2.0 P3 混铺：子区域按列表顺序叠在主地面之上，每块抬高 2mm
+    // （0.002m 阶梯）—— 防 z-fighting，也让重叠块有确定的上下关系。
+    (g.areas || []).forEach(function (sa, idx) {
+      if (!sa) return;
+      var sw = Math.max(0.2, (sa.w || 0) / 1000);
+      var sd = Math.max(0.2, (sa.h || 0) / 1000);
+      var scx = ((sa.x || 0) + (sa.w || 0) / 2) / 1000;
+      var scz = ((sa.y || 0) + (sa.h || 0) / 2) / 1000;
+      var sm = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.02, sd),
+          gardenGroundMat(sa.ground));
+      sm.position.set(scx, 0.012 + 0.002 * (idx + 1), scz);
+      sm.userData = { kind: 'garden-ground', sub: true, ground: sa.ground };
+      grp.add(sm);
+    });
+
     (g.paths || []).forEach(function (p) { grp.add(buildGardenPath(p)); });
     (plan.gardenItems || []).forEach(function (i) {
       if (!i || !i.id) return;
@@ -1339,6 +1569,14 @@
 
     root.add(grp);
     gardenDbg = [grp];
+    // 重建后恢复选中（Dart 回推新 plan 时不该丢「当前选中」）
+    if (gardenSel.id) {
+      var keep = gardenGroupById(gardenSel.id);
+      gardenSel.group = null; // 强制重新挂高亮
+      if (keep) gardenSelect(keep, true);
+      else { gardenSel.id = null; gardenSel.group = null; }
+    }
+    updateHint();
   }
 
   function boundsOf(plan) {
@@ -1612,6 +1850,7 @@
         area: g.area,
         ground: g.ground,
         paths: (g.paths || []).length,
+        areas: (g.areas || []).length,
         items: (lastPlan.gardenItems || []).length,
         meshes: counts.meshes,
         groundMeshes: counts.ground,
@@ -1639,6 +1878,55 @@
         });
       });
       return out;
+    },
+    // v0.2.0 P3 调试探针：庭院件明细（id/类型/网格 key/顶点数/材质 role）。
+    // 注：上面有两个同名 debugGarden（历史重复定义，后者生效返回计数），
+    // 明细走这个新键，别动既有探针（P2 探针脚本按计数形状断言）。
+    debugGardenItems: function () {
+      return gardenItemGroups().map(function (o) {
+        var meshes = 0, verts = 0, roles = {};
+        o.traverse(function (c) {
+          if (c.isMesh && c.geometry && c.geometry.attributes.position) {
+            meshes++;
+            verts += c.geometry.attributes.position.count;
+            if (c.userData && c.userData.gardenRole) {
+              roles[c.userData.gardenRole] = 1;
+            }
+          }
+        });
+        return { id: o.userData.id, type: o.userData.type,
+                 mesh: o.userData.mesh || null, meshes: meshes, verts: verts,
+                 roles: Object.keys(roles) };
+      });
+    },
+    // v0.2.0 P3 调试探针：当前选中的庭院件（id/位置/高亮网格数）
+    debugGardenSel: function () {
+      var g = gardenSel.group;
+      var hi = 0;
+      if (g) {
+        g.traverse(function (o) {
+          if (o.isMesh && o.userData && o.userData.gardenHiMat) hi++;
+        });
+      }
+      return {
+        id: gardenSel.id, has: !!g, hiMeshes: hi,
+        dragging: !!gardenDrag,
+        pos: g ? [+g.position.x.toFixed(3), +g.position.y.toFixed(3),
+                   +g.position.z.toFixed(3)] : null
+      };
+    },
+    // v0.2.0 P3 调试探针：庭院件中心投影到屏幕坐标（自动化点选用）
+    debugGardenScreen: function (id) {
+      var g = gardenGroupById(id);
+      if (!g) return null;
+      var v = new THREE.Vector3().copy(g.position);
+      v.y = 0.2;
+      v.project(camera);
+      var rect = renderer.domElement.getBoundingClientRect();
+      return {
+        x: Math.round(rect.left + (v.x + 1) / 2 * rect.width),
+        y: Math.round(rect.top + (1 - v.y) / 2 * rect.height)
+      };
     },
     modelStats: function (mid) {
       var m = (window.JJ_MODELS && window.JJ_MODELS[mid]) ||
@@ -1754,6 +2042,31 @@
     }
   });
   cv.addEventListener('pointerup', function () { drag = null; });
+
+  // v0.2.0 P3：庭院物品点选/拖动。capture 阶段先于 OrbitControls/第一视角相机
+  // 处理：只在实际命中庭院件（或拖动中）时截断事件，其余手势原样放行。
+  cv.addEventListener('pointerdown', function (e) {
+    if (!gardenOnPointerDown(e)) return;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  cv.addEventListener('pointermove', function (e) {
+    if (!gardenOnPointerMove(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  cv.addEventListener('pointerup', function (e) {
+    var dragging = !!gardenDrag;
+    var handled = gardenOnPointerUp(e);
+    if (dragging || handled) e.stopImmediatePropagation();
+  }, true);
+  cv.addEventListener('pointercancel', function (e) {
+    if (!gardenDrag && !gardenDown) return;
+    gardenDrag = null;
+    gardenDown = null;
+    if (controls) controls.enabled = (mode !== 'first');
+  }, true);
 
   // 虚拟摇杆
   var joy = document.getElementById('joy');

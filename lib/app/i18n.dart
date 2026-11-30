@@ -675,6 +675,24 @@ const Map<String, L10nEntry> kStrings = {
   'garden_item_hedge': (zh: '绿篱', en: 'Hedge'),
   'garden_item_tree': (zh: '树', en: 'Tree'),
   'garden_item_flower_bed': (zh: '花境', en: 'Flower bed'),
+  // P3：水景 / 茶亭 / 壁炉
+  'garden_item_water': (zh: '水景', en: 'Water feature'),
+  'garden_item_pavilion': (zh: '茶亭', en: 'Tea pavilion'),
+  'garden_item_fireplace': (zh: '壁炉', en: 'Fireplace'),
+  // P3：混铺子区域
+  'garden_sub_area': (zh: '子区域', en: 'Sub-area'),
+  'garden_sub_hint': (
+    zh: '在主区域内拖出子区域 · 可多块，后画在上',
+    en: 'Drag inside the main area to add a sub-area · later ones draw on top',
+  ),
+  'garden_sub_outside': (
+    zh: '子区域必须完整落在主区域内',
+    en: 'Sub-areas must stay fully inside the main area',
+  ),
+  'garden_sub_added': (zh: '已添加子区域', en: 'Sub-area added'),
+  'garden_sub_deleted': (zh: '已删除子区域', en: 'Sub-area deleted'),
+  'garden_sub_count': (zh: '子区域 {0} 块', en: '{0} sub-area(s)'),
+  'garden_sub_delete': (zh: '删除子区域', en: 'Delete sub-area'),
   'garden_variant_conifer': (zh: '针叶', en: 'Conifer'),
   'garden_variant_broad': (zh: '阔叶', en: 'Broadleaf'),
   'garden_variant_ellip': (zh: '椭球冠', en: 'Ellipsoid crown'),

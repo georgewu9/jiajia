@@ -30,7 +30,7 @@ void main() {
     final zh = stringsOf(js, 'zh');
     final en = stringsOf(js, 'en');
 
-    expect(zh.length, 12, reason: '3D 覆盖层文案 12 条');
+    expect(zh.length, 13, reason: '3D 覆盖层文案 13 条（P3 加 garden_selected）');
     expect(en.length, zh.length);
     expect(en.keys.toSet(), zh.keys.toSet());
 
@@ -52,6 +52,7 @@ void main() {
       'dp_down',
       'lib_default',
       'model_missing',
+      'garden_selected',
     ]) {
       expect(zh.containsKey(k), true, reason: '缺 $k');
     }
