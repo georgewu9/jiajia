@@ -95,7 +95,14 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
         _pushLang(); // v0.1.50：初始化先把 3D 覆盖层语言带上
         _pushPlan();
       case 'planLoaded':
-        setState(() => _status = t('loaded_summary', args: [j['walls'], j['items']]));
+        // v0.2.0：viewer.js 新版本会带上庭院件数（旧 JS 无此键 → 原状态文案不变）。
+        final gardenN = j['garden'];
+        setState(() {
+          _status = gardenN is num && gardenN > 0
+              ? t('loaded_summary_garden',
+                  args: [j['walls'], j['items'], gardenN])
+              : t('loaded_summary', args: [j['walls'], j['items']]);
+        });
       case 'mode':
         // JS 侧确认视角切换
         break;

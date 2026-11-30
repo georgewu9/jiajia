@@ -89,6 +89,10 @@ void main() {
     expect(find.textContaining('Tap "Wall"'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: '英文底栏/引导不应溢出');
 
+    // v0.2.0：底栏多了一个「庭院」入口 → 内容和可滚距离变长；上一步已拖到右端，
+    // 切回中文后先把底栏拖回左端再断言（否则「选择」被懒构建/滚出视口）。
+    await tester.drag(find.text('Modules'), const Offset(240, 0));
+    await tester.pump();
     await container.read(languageProvider.notifier).set('zh');
     await tester.pump();
     expect(find.text('选择'), findsOneWidget);

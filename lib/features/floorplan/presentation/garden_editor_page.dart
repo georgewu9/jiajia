@@ -1,0 +1,1592 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/i18n.dart';
+import '../../../app/theme.dart';
+import '../../viewer3d/viewer3d_page.dart';
+import '../domain/floor_plan.dart';
+import '../domain/garden_data.dart';
+import '../domain/garden_geometry.dart';
+import '../domain/garden_presets.dart';
+import '../state/editor_doc.dart';
+import 'plan_palette.dart';
+
+/// 庭院编辑器（v0.2.0 P1）：「户型编辑器 → 顶栏庭院」进入。
+///
+/// 三层分工（同一套老规矩）：
+///  · 几何/合法性 = [garden_geometry] 纯函数（吸附、插删点、区域冲突、占地校验）；
+///  · 数据 = [editorDocProvider] 里同一份 FloorPlan（garden / gardenItems）；
+///  · 本文件只做「屏幕 px → mm → 调纯函数 → 写回 + 提示」。
+///
+/// 不做的（P2/P3）：拍照取色、4 型参数化低模、3D 转台预览、相机权限流。
+/// 物品只落「类型 / 形态 / LWH / 色板色」，照片一律不碰。
+enum GardenTool { area, path, item }
+
+/// 庭院页自己的画布相机（mm 世界 ↔ px）。
+///
+/// 不复用户型编辑器的 [CameraCtrl]：那个是「米」世界且带双指阻尼，
+/// 庭院用 mm、fit 目标也不同（优先庭院区域），单独一份更清楚。
+class GardenCam {
+  Offset pan = const Offset(80, 80);
+  double ppm = 0.08; // pixels per mm（0.08 → 1m = 80px）
+
+  Offset toScreen(GardenPoint p) =>
+      Offset(p.xMm * ppm + pan.dx, p.yMm * ppm + pan.dy);
+
+  GardenPoint toWorld(Offset px) =>
+      GardenPoint((px.dx - pan.dx) / ppm, (px.dy - pan.dy) / ppm);
+
+  void panBy(Offset delta) => pan += delta;
+
+  void zoom(Offset center, double d) {
+    final f = (ppm * (1.0 + (d - 1.0) * 0.4)).clamp(0.02, 0.6) / ppm;
+    final w = toWorld(center);
+    ppm *= f;
+    pan = center - Offset(w.xMm * ppm, w.yMm * ppm);
+  }
+
+  /// 视野 fit：优先庭院区域，其次户型墙，最后给个 8m 见方的默认视野。
+  void fit(Size size, FloorPlan plan) {
+    double minX = 0, minY = 0, maxX = 8000, maxY = 8000;
+    final g = plan.garden;
+    if (g != null) {
+      minX = g.area.xMm;
+      minY = g.area.yMm;
+      maxX = g.area.rightMm;
+      maxY = g.area.bottomMm;
+    } else if (plan.walls.isNotEmpty) {
+      minX = 1e12;
+      minY = 1e12;
+      maxX = -1e12;
+      maxY = -1e12;
+      for (final w in plan.walls.values) {
+        for (final p in [w.a, w.b]) {
+          minX = math.min(minX, p.x * 1000);
+          maxX = math.max(maxX, p.x * 1000);
+          minY = math.min(minY, p.y * 1000);
+          maxY = math.max(maxY, p.y * 1000);
+        }
+      }
+    }
+    final spanX = math.max(1000.0, maxX - minX + 2000);
+    final spanY = math.max(1000.0, maxY - minY + 2000);
+    if (size.width <= 0 || size.height <= 0) return;
+    ppm = math.min(size.width / spanX, size.height / spanY).clamp(0.02, 0.6);
+    pan = Offset(
+      (size.width - (maxX - minX) * ppm) / 2 - minX * ppm,
+      (size.height - (maxY - minY) * ppm) / 2 - minY * ppm,
+    );
+  }
+}
+
+class GardenEditorPage extends ConsumerStatefulWidget {
+  const GardenEditorPage({super.key});
+
+  @override
+  ConsumerState<GardenEditorPage> createState() => _GardenEditorPageState();
+}
+
+class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
+  GardenTool _tool = GardenTool.area;
+  final _cam = GardenCam();
+  Size _canvasSize = const Size(360, 480);
+
+  /// 区域重画：已有庭院时默认拖动=平移相机，点「重画区域」才进入画框态。
+  bool _drawArmed = false;
+  GardenPoint? _areaA;
+  GardenPoint? _areaCur;
+  bool _areaConflictNow = false;
+
+  /// 步道：草稿（还没「完成」） + 选中的已有步道 + 拖动中的顶点/位置。
+  GardenPath? _draft;
+  String? _activePathId;
+  String? _dragPathId;
+  int? _dragVertex;
+  GardenPoint? _dragVertexPos;
+  double _pathWidth = kGardenPathWidthMm;
+
+  /// 物品：选中 + 拖动。
+  String? _selItemId;
+  String? _dragItemId;
+  GardenPoint? _dragItemPos;
+
+  bool _panning = false;
+  String? _warn;
+
+  @override
+  void initState() {
+    super.initState();
+    // 首帧拿到画布尺寸后再 fit（initState 里 _canvasSize 还是默认值）
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _cam.fit(_canvasSize, ref.read(editorDocProvider).plan));
+    });
+  }
+
+  // ---------------- 小工具 ----------------
+
+  GardenPoint _world(Offset local) => _cam.toWorld(local);
+
+  /// 顶点命中容差：22px 换算成当前缩放下的 mm（放大后手感自然变细）。
+  double get _vertexTolMm => 22 / _cam.ppm;
+
+  /// 线段命中容差：18px。
+  double get _segTolMm => 18 / _cam.ppm;
+
+  void _toast(String m) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  void _warnOnce(String m) {
+    setState(() => _warn = m);
+    _toast(m);
+  }
+
+  static String _m(double mm) => (mm / 1000).toStringAsFixed(1);
+
+  String _nextId(String prefix, Iterable<String> existing) {
+    var n = 1;
+    for (final id in existing) {
+      if (id.startsWith(prefix)) {
+        final v = int.tryParse(id.substring(prefix.length));
+        if (v != null && v >= n) n = v + 1;
+      }
+    }
+    return '$prefix$n';
+  }
+
+  // 冲突校验用的墙线段 / 房间质心缓存：拖框时每帧都要判一次，
+  // 现场跑 roomLoops()（DFS）太重 —— 开始拖框前算一次，拖完清掉。
+  List<(GardenPoint, GardenPoint)>? _segsMm;
+  List<GardenPoint>? _centroidsMm;
+
+  void _prepareConflictData(FloorPlan plan) {
+    _segsMm = <(GardenPoint, GardenPoint)>[
+      for (final w in plan.walls.values)
+        (
+          GardenPoint(w.a.x * 1000, w.a.y * 1000),
+          GardenPoint(w.b.x * 1000, w.b.y * 1000),
+        ),
+    ];
+    _centroidsMm = <GardenPoint>[
+      for (final loop in plan.roomLoops())
+        GardenPoint(loop.centroid.x * 1000, loop.centroid.y * 1000),
+    ];
+  }
+
+  /// 区域 vs 室内结构（墙线穿入 + 房间质心）。
+  bool _areaConflicts(FloorPlan plan, GardenRect r) {
+    _prepareConflictDataIfNeeded(plan);
+    return gardenAreaConflicts(
+      r,
+      _segsMm ?? const <(GardenPoint, GardenPoint)>[],
+      interiorPoints: _centroidsMm ?? const <GardenPoint>[],
+    );
+  }
+
+  void _prepareConflictDataIfNeeded(FloorPlan plan) {
+    if (_segsMm == null || _centroidsMm == null) _prepareConflictData(plan);
+  }
+
+  ({String path, int index})? _hitVertex(FloorPlan plan, GardenPoint w) {
+    final g = plan.garden;
+    if (g == null) return null;
+    for (final p in g.paths) {
+      final hit = nearestVertex(p, w, tolMm: _vertexTolMm);
+      if (hit != null) return (path: p.id, index: hit.index);
+    }
+    final d = _draft;
+    if (d != null && d.pts.isNotEmpty) {
+      final hit = nearestVertex(d, w, tolMm: _vertexTolMm);
+      if (hit != null) return (path: '__draft', index: hit.index);
+    }
+    return null;
+  }
+
+  ({String path, int seg})? _hitSegment(FloorPlan plan, GardenPoint w) {
+    final g = plan.garden;
+    if (g == null) return null;
+    for (final p in g.paths) {
+      final hit = nearestSegment(p, w, tolMm: _segTolMm);
+      if (hit != null) return (path: p.id, seg: hit.seg);
+    }
+    return null;
+  }
+
+  GardenItem? _hitItem(FloorPlan plan, GardenPoint w) {
+    GardenItem? best;
+    for (final it in plan.gardenItems.values) {
+      final fp = itemFootprintAabb(it);
+      if (fp.containsPoint(w.xMm, w.yMm)) {
+        // 多件重叠时取面积最小的（更符合「点谁选谁」直觉）
+        if (best == null || fp.areaMm2 < itemFootprintAabb(best).areaMm2) {
+          best = it;
+        }
+      }
+    }
+    return best;
+  }
+
+  GardenPath? _pathById(FloorPlan plan, String id) {
+    for (final p in plan.garden?.paths ?? const <GardenPath>[]) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  // ---------------- 手势 ----------------
+
+  void _onScaleStart(ScaleStartDetails d, FloorPlan plan) {
+    if (d.pointerCount != 1) return;
+    final w = _world(d.localFocalPoint);
+    switch (_tool) {
+      case GardenTool.area:
+        if (_drawArmed || plan.garden == null) {
+          _prepareConflictData(plan);
+          final p = snapPoint(w);
+          setState(() {
+            _areaA = p;
+            _areaCur = p;
+            _areaConflictNow = false;
+            _warn = null;
+          });
+        } else {
+          _panning = true;
+        }
+      case GardenTool.path:
+        final hit = _hitVertex(plan, w);
+        if (hit != null) {
+          setState(() {
+            _dragPathId = hit.path;
+            _dragVertex = hit.index;
+            _dragVertexPos = snapPoint(w);
+            _activePathId = hit.path == '__draft' ? _activePathId : hit.path;
+            _warn = null;
+          });
+        } else {
+          _panning = true;
+        }
+      case GardenTool.item:
+        final it = _hitItem(plan, w);
+        if (it != null) {
+          setState(() {
+            _selItemId = it.id;
+            _dragItemId = it.id;
+            _dragItemPos = snapPoint(GardenPoint(it.xMm, it.yMm));
+            _warn = null;
+          });
+        } else {
+          _panning = true;
+          setState(() => _selItemId = null);
+        }
+    }
+  }
+
+  void _onScaleUpdate(ScaleUpdateDetails d, FloorPlan plan) {
+    if (d.pointerCount >= 2) {
+      setState(() {
+        _cam.zoom(d.localFocalPoint, d.scale);
+        _cam.panBy(d.focalPointDelta);
+        _panning = false;
+        _areaA = null;
+        _areaCur = null;
+      });
+      return;
+    }
+    if (_panning) {
+      setState(() => _cam.panBy(d.focalPointDelta));
+      return;
+    }
+    final w = _world(d.localFocalPoint);
+    if (_areaA != null) {
+      final p = snapPoint(w);
+      final r = gardenRectFromDrag(_areaA!, p, minMm: 1000);
+      setState(() {
+        _areaCur = p;
+        _areaConflictNow = _areaConflicts(plan, r);
+      });
+    } else if (_dragVertex != null) {
+      setState(() => _dragVertexPos = snapPoint(w));
+    } else if (_dragItemId != null) {
+      setState(() => _dragItemPos = snapPoint(w));
+    }
+  }
+
+  void _onScaleEnd(ScaleEndDetails d, FloorPlan plan) {
+    _panning = false;
+    if (_areaA != null && _areaCur != null) {
+      _commitArea(plan, _areaA!, _areaCur!);
+      return;
+    }
+    if (_dragVertex != null && _dragVertexPos != null) {
+      _commitVertex(plan, _dragVertex!, _dragVertexPos!);
+      return;
+    }
+    if (_dragItemId != null && _dragItemPos != null) {
+      _commitItemMove(plan, _dragItemId!, _dragItemPos!);
+    }
+  }
+
+  // ---------------- 区域 ----------------
+
+  void _commitArea(FloorPlan plan, GardenPoint a, GardenPoint b) {
+    final r = gardenRectFromDrag(a, b, minMm: 1000);
+    setState(() {
+      _areaA = null;
+      _areaCur = null;
+      _areaConflictNow = false;
+      _segsMm = null;
+      _centroidsMm = null;
+    });
+    if (_areaConflicts(plan, r)) {
+      _warnOnce(t('garden_area_conflict'));
+      return;
+    }
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final old = p.garden;
+      p.garden = Garden(
+        area: r,
+        ground: old?.ground ?? GardenGround.lawn,
+        paths: [
+          // 步道保留（可能超出新区域 → 用户在步道页可见并删）
+          for (final path in old?.paths ?? const <GardenPath>[]) path,
+        ],
+      );
+    });
+    setState(() {
+      _drawArmed = false;
+      _warn = null;
+      _cam.fit(_canvasSize, plan);
+    });
+  }
+
+  void _setGround(GardenGround g) {
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final garden = p.garden;
+      if (garden == null) return;
+      garden.ground = g;
+    });
+  }
+
+  void _clearGarden() {
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      p.garden = null;
+      p.gardenItems.clear();
+    });
+    setState(() {
+      _draft = null;
+      _activePathId = null;
+      _selItemId = null;
+      _warn = null;
+    });
+    _toast(t('garden_cleared'));
+  }
+
+  // ---------------- 步道 ----------------
+
+  void _startPath() {
+    final plan = ref.read(editorDocProvider).plan;
+    if (plan.garden == null) {
+      _warnOnce(t('garden_need_area'));
+      return;
+    }
+    setState(() {
+      _tool = GardenTool.path;
+      _draft = GardenPath(id: '__draft', widthMm: _pathWidth, pts: []);
+      _activePathId = null;
+      _warn = null;
+    });
+  }
+
+  void _finishPath() {
+    final draft = _draft;
+    if (draft == null) return;
+    final plan = ref.read(editorDocProvider).plan;
+    final area = plan.garden?.area;
+    if (area == null) return;
+    if (draft.pts.length < kGardenPathMinPoints) {
+      setState(() => _draft = null);
+      _warnOnce(t('garden_path_min_points'));
+      return;
+    }
+    final outside = draft.pts.any((p) => !area.containsPoint(p.xMm, p.yMm));
+    if (outside) {
+      setState(() => _draft = null);
+      _warnOnce(t('garden_path_outside'));
+      return;
+    }
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final garden = p.garden;
+      if (garden == null) return;
+      garden.paths.add(GardenPath(
+        id: _nextId('p', garden.paths.map((e) => e.id)),
+        widthMm: clampPathWidth(draft.widthMm),
+        pts: [for (final pt in draft.pts) pt],
+      ));
+    });
+    setState(() {
+      _draft = null;
+      _warn = null;
+    });
+    _toast(t('garden_path_created'));
+  }
+
+  void _deletePath(String id) {
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      p.garden?.paths.removeWhere((e) => e.id == id);
+    });
+    setState(() {
+      _activePathId = null;
+      _warn = null;
+    });
+  }
+
+  void _replacePath(FloorPlan plan, GardenPath next) {
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final paths = p.garden?.paths;
+      if (paths == null) return;
+      for (var i = 0; i < paths.length; i++) {
+        if (paths[i].id == next.id) {
+          paths[i] = next;
+          return;
+        }
+      }
+    });
+  }
+
+  void _commitVertex(FloorPlan plan, int index, GardenPoint pos) {
+    final id = _dragPathId;
+    final area = plan.garden?.area;
+    setState(() {
+      _dragPathId = null;
+      _dragVertex = null;
+      _dragVertexPos = null;
+    });
+    if (id == null || area == null) return;
+    if (!area.containsPoint(pos.xMm, pos.yMm)) {
+      _warnOnce(t('garden_path_outside'));
+      return;
+    }
+    if (id == '__draft') {
+      final d = _draft;
+      if (d == null) return;
+      setState(() => _draft = moveVertex(d, index, pos));
+      return;
+    }
+    final path = _pathById(plan, id);
+    if (path == null) return;
+    _replacePath(plan, moveVertex(path, index, pos));
+  }
+
+  // ---------------- 物品 ----------------
+
+  Future<void> _openAddItemSheet() async {
+    final plan = ref.read(editorDocProvider).plan;
+    if (plan.garden == null) {
+      _warnOnce(t('garden_need_area'));
+      return;
+    }
+    final created = await showModalBottomSheet<GardenItem>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: JiajiaColors.surface,
+      builder: (_) => _AddGardenItemSheet(
+        nextId: _nextId('g', plan.gardenItems.keys),
+      ),
+    );
+    if (created == null || !mounted) return;
+
+    final area = ref.read(editorDocProvider).plan.garden?.area;
+    if (area == null) return;
+    final placed = _fitIntoArea(created, area);
+    if (placed == null) {
+      _warnOnce(t('garden_item_too_big'));
+      return;
+    }
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      p.gardenItems[placed.id] = placed;
+    });
+    setState(() {
+      _selItemId = placed.id;
+      _tool = GardenTool.item;
+      _warn = null;
+    });
+    _toast(t('garden_placed'));
+  }
+
+  /// 把物品中心夹到「整件仍落在区域内」的合法位置；区域比物品还小 → null。
+  GardenItem? _fitIntoArea(GardenItem it, GardenRect area) {
+    final fp = itemFootprintAabb(it);
+    if (fp.wMm > area.wMm || fp.hMm > area.hMm) return null;
+    final minX = area.xMm + fp.wMm / 2;
+    final maxX = area.rightMm - fp.wMm / 2;
+    final minY = area.yMm + fp.hMm / 2;
+    final maxY = area.bottomMm - fp.hMm / 2;
+    it.xMm = it.xMm.clamp(minX, maxX);
+    it.yMm = it.yMm.clamp(minY, maxY);
+    return it;
+  }
+
+  void _commitItemMove(FloorPlan plan, String id, GardenPoint pos) {
+    final it = plan.gardenItems[id];
+    final area = plan.garden?.area;
+    setState(() {
+      _dragItemId = null;
+      _dragItemPos = null;
+    });
+    if (it == null || area == null) return;
+    final moved = GardenItem(
+      id: it.id,
+      type: it.type,
+      variant: it.variant,
+      lMm: it.lMm,
+      wMm: it.wMm,
+      hMm: it.hMm,
+      xMm: pos.xMm,
+      yMm: pos.yMm,
+      rotDeg: it.rotDeg,
+      mat: it.mat,
+      matColor: it.matColor,
+    );
+    final fitted = _fitIntoArea(moved, area);
+    if (fitted == null || !gardenItemFitsArea(fitted, area)) {
+      _warnOnce(t('garden_item_outside'));
+      return;
+    }
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      p.gardenItems[id] = fitted;
+    });
+  }
+
+  void _deleteItem(String id) {
+    ref.read(editorDocProvider.notifier).mutate((p) => p.gardenItems.remove(id));
+    setState(() => _selItemId = null);
+    _toast(t('garden_item_deleted'));
+  }
+
+  // ---------------- 点击 / 长按 ----------------
+
+  void _handleTap(Offset local, FloorPlan plan) {
+    final w = _world(local);
+    switch (_tool) {
+      case GardenTool.area:
+        // 区域页单击不建东西（画框靠拖拽，避免误点出 1m 小框）
+        break;
+      case GardenTool.path:
+        final area = plan.garden?.area;
+        if (area == null) {
+          _warnOnce(t('garden_need_area'));
+          return;
+        }
+        final draft = _draft;
+        if (draft != null) {
+          final p = snapPoint(w);
+          if (!area.containsPoint(p.xMm, p.yMm)) {
+            _warnOnce(t('garden_path_outside'));
+            return;
+          }
+          setState(() {
+            _draft = GardenPath(
+              id: draft.id,
+              widthMm: draft.widthMm,
+              pts: [...draft.pts, p],
+            );
+            _warn = null;
+          });
+          return;
+        }
+        // 没有草稿：点顶点选中该步道；点线段插点（折线形状不变）
+        final v = _hitVertex(plan, w);
+        if (v != null && v.path != '__draft') {
+          setState(() => _activePathId = v.path);
+          return;
+        }
+        final seg = _hitSegment(plan, w);
+        if (seg != null) {
+          final p = _pathById(plan, seg.path);
+          if (p == null) return;
+          final q = snapPoint(nearestSegment(p, w, tolMm: _segTolMm)!.proj);
+          if (!area.containsPoint(q.xMm, q.yMm)) {
+            _warnOnce(t('garden_path_outside'));
+            return;
+          }
+          _replacePath(plan, insertVertex(p, seg.seg, q));
+          setState(() => _activePathId = seg.path);
+          return;
+        }
+        setState(() => _activePathId = null);
+      case GardenTool.item:
+        final it = _hitItem(plan, w);
+        setState(() => _selItemId = it?.id);
+    }
+  }
+
+  void _handleLongPress(Offset local, FloorPlan plan) {
+    if (_tool != GardenTool.path) return;
+    final w = _world(local);
+    final v = _hitVertex(plan, w);
+    if (v == null) return;
+    if (v.path == '__draft') {
+      final d = _draft;
+      if (d == null) return;
+      if (d.pts.length <= kGardenPathMinPoints) {
+        _warnOnce(t('garden_path_min_points'));
+        return;
+      }
+      setState(() => _draft = removeVertex(d, v.index));
+      return;
+    }
+    final p = _pathById(plan, v.path);
+    if (p == null) return;
+    if (p.pts.length <= kGardenPathMinPoints) {
+      _warnOnce(t('garden_path_min_points'));
+      return;
+    }
+    _replacePath(plan, removeVertex(p, v.index));
+  }
+
+  // ---------------- 构建 ----------------
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(languageProvider);
+    final plan = ref.watch(editorDocProvider).plan;
+    final garden = plan.garden;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          t('garden_tab'),
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: JiajiaColors.text1,
+          ),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.undo, size: 20),
+            tooltip: t('undo'),
+            onPressed: ref.read(editorDocProvider.notifier).canUndo
+                ? () => ref.read(editorDocProvider.notifier).undo()
+                : null,
+          ),
+          IconButton(
+            icon: const Icon(
+              Icons.view_in_ar,
+              size: 20,
+              color: JiajiaColors.accent,
+            ),
+            tooltip: t('view_3d'),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const Viewer3dPage()),
+            ),
+          ),
+        ],
+      ),
+      body: LayoutBuilder(
+        builder: (context, c) {
+          _canvasSize = c.biggest;
+          return Stack(
+            children: [
+              GestureDetector(
+                key: const ValueKey('garden_cv'),
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: (d) => _onScaleStart(d, plan),
+                onScaleUpdate: (d) => _onScaleUpdate(d, plan),
+                onScaleEnd: (d) => _onScaleEnd(d, plan),
+                onTapUp: (d) => _handleTap(d.localPosition, plan),
+                onLongPressStart: (d) => _handleLongPress(d.localPosition, plan),
+                child: CustomPaint(
+                    painter: _GardenPainter(
+                      plan: plan,
+                      cam: _cam,
+                      tool: _tool,
+                      areaDraftA: _areaA,
+                      areaDraftB: _areaCur,
+                      areaConflict: _areaConflictNow,
+                      draft: _draft,
+                      activePathId: _activePathId,
+                      dragPathId: _dragPathId,
+                      dragVertex: _dragVertex,
+                      dragVertexPos: _dragVertexPos,
+                      selItemId: _selItemId,
+                      dragItemId: _dragItemId,
+                      dragItemPos: _dragItemPos,
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+              ),
+              // 告警优先：同时出现时让告警占顶部，别和引导条叠在一起
+              if (garden == null && _warn == null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  top: 12,
+                  child: _banner(
+                    t('garden_draw_area_hint'),
+                    color: JiajiaColors.raised,
+                    border: JiajiaColors.line,
+                    textColor: JiajiaColors.text2,
+                  ),
+                ),
+              if (garden == null)
+                Center(
+                  child: Text(
+                    t('garden_empty_title'),
+                    style: const TextStyle(
+                      color: JiajiaColors.text3,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              if (_warn != null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  top: 12,
+                  child: _banner(
+                    _warn!,
+                    color: const Color(0x1FE74C3C),
+                    border: JiajiaColors.err,
+                    textColor: JiajiaColors.err,
+                  ),
+                ),
+              if (_tool == GardenTool.area &&
+                  garden != null &&
+                  !_drawArmed &&
+                  _areaA == null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 4,
+                  child: Text(
+                    t('garden_area_pan_hint'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: JiajiaColors.text3,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              if (_tool == GardenTool.path && garden != null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 4,
+                  child: Text(
+                    t('garden_path_hint'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: JiajiaColors.text3,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              if (_tool == GardenTool.item && _selItemId != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 108,
+                  child: _actionBar([
+                    _act(t('garden_delete_item'), Icons.delete_outline,
+                        () => _deleteItem(_selItemId!)),
+                  ]),
+                ),
+            ],
+          );
+        },
+      ),
+      bottomNavigationBar: Container(
+        color: JiajiaColors.surface,
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 46,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    _toolChip(t('garden_tool_area'), Icons.crop_free,
+                        _tool == GardenTool.area,
+                        () => setState(() => _tool = GardenTool.area)),
+                    _toolChip(t('garden_tool_path'), Icons.route,
+                        _tool == GardenTool.path,
+                        () => setState(() => _tool = GardenTool.path)),
+                    _toolChip(t('garden_tool_item'), Icons.park,
+                        _tool == GardenTool.item,
+                        () => setState(() => _tool = GardenTool.item)),
+                    GestureDetector(
+                      onTap: () => setState(
+                          () => _cam.fit(_canvasSize, plan)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Icon(Icons.fit_screen,
+                            size: 18, color: JiajiaColors.text2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_tool == GardenTool.area)
+                SizedBox(height: 42, child: _areaBar(plan, garden))
+              else if (_tool == GardenTool.path)
+                SizedBox(height: 42, child: _pathBar(plan, garden))
+              else
+                SizedBox(height: 42, child: _itemBar(plan, garden)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _banner(
+    String text, {
+    required Color color,
+    required Color border,
+    required Color textColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: border),
+      ),
+      child: Text(text, style: TextStyle(color: textColor, fontSize: 11)),
+    );
+  }
+
+  Widget _toolChip(String label, IconData icon, bool active, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ActionChip(
+        avatar: Icon(icon,
+            size: 14,
+            color: active ? JiajiaColors.accent : JiajiaColors.text2),
+        label: Text(label, style: const TextStyle(fontSize: 13)),
+        backgroundColor: active ? JiajiaColors.accentSoft : JiajiaColors.raised,
+        side: BorderSide(
+            color: active ? JiajiaColors.accent : JiajiaColors.line),
+        labelStyle: TextStyle(
+          color: active ? JiajiaColors.accent : JiajiaColors.text1,
+          fontSize: 13,
+        ),
+        onPressed: onTap,
+      ),
+    );
+  }
+
+  Widget _groundChip(String label, GardenGround g, GardenGround? cur) {
+    final active = cur == g;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(label, style: const TextStyle(fontSize: 12)),
+        selected: active,
+        onSelected: (_) => _setGround(g),
+      ),
+    );
+  }
+
+  Widget _areaBar(FloorPlan plan, Garden? garden) {
+    final area = garden?.area;
+    return ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      children: [
+        _groundChip(t('garden_ground_lawn'), GardenGround.lawn, garden?.ground),
+        _groundChip(
+            t('garden_ground_paving'), GardenGround.paving, garden?.ground),
+        if (area != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, top: 10, right: 8),
+            child: Text(
+              t('garden_area_size', args: [_m(area.wMm), _m(area.hMm)]),
+              style: const TextStyle(
+                  fontSize: 11, color: JiajiaColors.text2),
+            ),
+          ),
+        TextButton(
+          onPressed: () => setState(() {
+            _drawArmed = true;
+            _tool = GardenTool.area;
+            _warn = null;
+          }),
+          child: Text(t('garden_redraw_area'),
+              style: const TextStyle(fontSize: 12)),
+        ),
+        if (garden != null)
+          TextButton(
+            onPressed: _clearGarden,
+            child: Text(
+              t('garden_delete_garden'),
+              style: const TextStyle(fontSize: 12, color: JiajiaColors.err),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _pathBar(FloorPlan plan, Garden? garden) {
+    final count = garden?.paths.length ?? 0;
+    return ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      children: [
+        for (final w in const [300.0, 600.0, 900.0, 1200.0])
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ChoiceChip(
+              label: Text(
+                t('garden_path_width', args: [w.round()]),
+                style: const TextStyle(fontSize: 11),
+              ),
+              selected: _pathWidth == w,
+              onSelected: (_) => setState(() {
+                _pathWidth = w;
+                final d = _draft;
+                if (d != null) {
+                  _draft =
+                      GardenPath(id: d.id, widthMm: w, pts: [...d.pts]);
+                }
+              }),
+            ),
+          ),
+        TextButton(
+          onPressed: _draft == null ? _startPath : _finishPath,
+          child: Text(
+            _draft == null ? t('garden_path_new') : t('garden_path_done'),
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+        if (_activePathId != null)
+          TextButton(
+            onPressed: () => _deletePath(_activePathId!),
+            child: Text(
+              t('garden_path_delete'),
+              style: const TextStyle(fontSize: 12, color: JiajiaColors.err),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, top: 12),
+          child: Text(
+            t('garden_path_count', args: [count]),
+            style: const TextStyle(fontSize: 11, color: JiajiaColors.text2),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _itemBar(FloorPlan plan, Garden? garden) {
+    final items = plan.gardenItems.length;
+    return ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 4, right: 6),
+          child: FilledButton.icon(
+            onPressed: _openAddItemSheet,
+            icon: const Icon(Icons.add, size: 16, color: Colors.white),
+            label: Text(
+              t('garden_item_add'),
+              style: const TextStyle(fontSize: 12, color: Colors.white),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: JiajiaColors.accent,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 34),
+            ),
+          ),
+        ),
+        if (_selItemId != null)
+          TextButton(
+            onPressed: () => _deleteItem(_selItemId!),
+            child: Text(
+              t('garden_delete_item'),
+              style: const TextStyle(fontSize: 12, color: JiajiaColors.err),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, top: 12),
+          child: Text(
+            t('garden_item_count', args: [items]),
+            style: const TextStyle(fontSize: 11, color: JiajiaColors.text2),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _act(String label, IconData icon, VoidCallback cb) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: TextButton.icon(
+          onPressed: cb,
+          icon: Icon(icon, size: 16, color: JiajiaColors.err),
+          label: Text(label,
+              style: const TextStyle(fontSize: 12, color: JiajiaColors.err)),
+        ),
+      );
+
+  Widget _actionBar(List<Widget> children) => Container(
+        color: JiajiaColors.surface,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: children,
+            ),
+          ),
+        ),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 添加物品面板：类型 / 形态 / LWH / 色板（P1 无照片）
+// ---------------------------------------------------------------------------
+
+class _AddGardenItemSheet extends StatefulWidget {
+  const _AddGardenItemSheet({required this.nextId});
+
+  final String nextId;
+
+  @override
+  State<_AddGardenItemSheet> createState() => _AddGardenItemSheetState();
+}
+
+class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
+  GardenItemType _type = GardenItemType.tree;
+  String? _variant = GardenVariants.conifer;
+  late final TextEditingController _l;
+  late final TextEditingController _w;
+  late final TextEditingController _h;
+  int _color = gardenFallbackColor(GardenItemType.tree);
+
+  @override
+  void initState() {
+    super.initState();
+    final d = gardenDefaultDims(_type);
+    _l = TextEditingController(text: '${d.lMm.round()}');
+    _w = TextEditingController(text: '${d.wMm.round()}');
+    _h = TextEditingController(text: '${d.hMm.round()}');
+  }
+
+  @override
+  void dispose() {
+    _l.dispose();
+    _w.dispose();
+    _h.dispose();
+    super.dispose();
+  }
+
+  String _typeLabel(GardenItemType tp) => switch (tp) {
+        GardenItemType.lawn => t('garden_item_lawn'),
+        GardenItemType.hedge => t('garden_item_hedge'),
+        GardenItemType.tree => t('garden_item_tree'),
+        GardenItemType.flowerBed => t('garden_item_flower_bed'),
+      };
+
+  String _variantLabel(String v) => switch (v) {
+        GardenVariants.conifer => t('garden_variant_conifer'),
+        GardenVariants.broad => t('garden_variant_broad'),
+        GardenVariants.ellip => t('garden_variant_ellip'),
+        GardenVariants.square => t('garden_variant_square'),
+        GardenVariants.round => t('garden_variant_round'),
+        _ => v,
+      };
+
+  void _pickType(GardenItemType tp) {
+    final d = gardenDefaultDims(tp);
+    setState(() {
+      _type = tp;
+      final variants = GardenVariants.byType[tp];
+      _variant = (variants != null && variants.isNotEmpty) ? variants.first : null;
+      _l.text = '${d.lMm.round()}';
+      _w.text = '${d.wMm.round()}';
+      _h.text = '${d.hMm.round()}';
+      _color = gardenFallbackColor(tp);
+    });
+  }
+
+  double _dim(TextEditingController c) =>
+      clampGardenDim(double.tryParse(c.text.trim()) ?? kGardenDimMinMm);
+
+  void _submit() {
+    Navigator.pop(
+      context,
+      GardenItem(
+        id: widget.nextId,
+        type: _type,
+        variant: _variant,
+        lMm: _dim(_l),
+        wMm: _dim(_w),
+        hMm: _dim(_h),
+        // 初始落点 = 区域中心（区域中心由调用方后续夹到合法位置）
+        xMm: 0,
+        yMm: 0,
+        mat: GardenMaterial.palette,
+        matColor: _color,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final variants = GardenVariants.byType[_type] ?? const <String>[];
+    final palette = gardenPaletteOf(_type);
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              t('garden_item_add'),
+              style: const TextStyle(
+                color: JiajiaColors.text1,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final tp in GardenItemType.values)
+                  ChoiceChip(
+                    label: Text(_typeLabel(tp),
+                        style: const TextStyle(fontSize: 12)),
+                    selected: _type == tp,
+                    onSelected: (_) => _pickType(tp),
+                  ),
+              ],
+            ),
+            if (variants.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                t('garden_variant'),
+                style: const TextStyle(
+                    fontSize: 12, color: JiajiaColors.text2),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final v in variants)
+                    ChoiceChip(
+                      label: Text(_variantLabel(v),
+                          style: const TextStyle(fontSize: 12)),
+                      selected: _variant == v,
+                      onSelected: (_) => setState(() => _variant = v),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _dimField(_l, 'garden_dim_l')),
+                const SizedBox(width: 8),
+                Expanded(child: _dimField(_w, 'garden_dim_w')),
+                const SizedBox(width: 8),
+                Expanded(child: _dimField(_h, 'garden_dim_h')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '${t('garden_color')} · ${t('garden_mat_palette')}',
+              style:
+                  const TextStyle(fontSize: 12, color: JiajiaColors.text2),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 10,
+              children: [
+                for (final c in palette)
+                  GestureDetector(
+                    onTap: () => setState(() => _color = c),
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: Color(c),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: _color == c
+                              ? JiajiaColors.accent
+                              : JiajiaColors.line,
+                          width: _color == c ? 2.5 : 1,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(t('cancel')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: JiajiaColors.accent,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: Text(t('garden_place')),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dimField(TextEditingController c, String key) => TextField(
+        controller: c,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          isDense: true,
+          labelText: t(key),
+          border: const OutlineInputBorder(),
+        ),
+        style: const TextStyle(fontSize: 13),
+      );
+}
+
+// ---------------------------------------------------------------------------
+// 画布绘制：参考墙线 → 庭院地面 → 步道 → 物品剪影 → 草稿/选中
+// ---------------------------------------------------------------------------
+
+class _GardenPainter extends CustomPainter {
+  final FloorPlan plan;
+  final GardenCam cam;
+  final GardenTool tool;
+  final GardenPoint? areaDraftA;
+  final GardenPoint? areaDraftB;
+  final bool areaConflict;
+  final GardenPath? draft;
+  final String? activePathId;
+  final String? dragPathId;
+  final int? dragVertex;
+  final GardenPoint? dragVertexPos;
+  final String? selItemId;
+  final String? dragItemId;
+  final GardenPoint? dragItemPos;
+
+  _GardenPainter({
+    required this.plan,
+    required this.cam,
+    required this.tool,
+    this.areaDraftA,
+    this.areaDraftB,
+    this.areaConflict = false,
+    this.draft,
+    this.activePathId,
+    this.dragPathId,
+    this.dragVertex,
+    this.dragVertexPos,
+    this.selItemId,
+    this.dragItemId,
+    this.dragItemPos,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawColor(PlanPalette.bg, BlendMode.src);
+    _paintGrid(canvas, size);
+    _paintWallsRef(canvas);
+    final garden = plan.garden;
+    if (garden != null) _paintArea(canvas, garden);
+    if (garden != null) {
+      for (final p in garden.paths) {
+        _paintPath(canvas, p, active: p.id == activePathId);
+      }
+    }
+    _paintItems(canvas);
+    if (areaDraftA != null && areaDraftB != null) {
+      _paintAreaDraft(canvas);
+    }
+    final d = draft;
+    if (d != null) _paintDraftPath(canvas, d);
+  }
+
+  @override
+  bool shouldRepaint(covariant _GardenPainter old) => true;
+
+  void _paintGrid(Canvas canvas, Size size) {
+    // 100mm 细网格只在高倍率下画（否则一片糊）；1m 粗网格常显。
+    final minor = cam.ppm * 100 >= 9;
+    if (minor) {
+      final paint = Paint()
+        ..color = PlanPalette.gridMinor
+        ..strokeWidth = 1;
+      final step = 100.0;
+      final x0 = (-cam.pan.dx / cam.ppm / step).floor() * step;
+      final y0 = (-cam.pan.dy / cam.ppm / step).floor() * step;
+      final x1 = (size.width - cam.pan.dx) / cam.ppm;
+      final y1 = (size.height - cam.pan.dy) / cam.ppm;
+      for (var x = x0; x <= x1; x += step) {
+        final sx = x * cam.ppm + cam.pan.dx;
+        canvas.drawLine(Offset(sx, 0), Offset(sx, size.height), paint);
+      }
+      for (var y = y0; y <= y1; y += step) {
+        final sy = y * cam.ppm + cam.pan.dy;
+        canvas.drawLine(Offset(0, sy), Offset(size.width, sy), paint);
+      }
+    }
+  }
+
+  /// 室内墙线只作参考：浅灰细线，不抢庭院视觉。
+  void _paintWallsRef(Canvas canvas) {
+    final paint = Paint()
+      ..color = PlanPalette.wall.withValues(alpha: 0.35)
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    for (final w in plan.walls.values) {
+      canvas.drawLine(
+        cam.toScreen(GardenPoint(w.a.x * 1000, w.a.y * 1000)),
+        cam.toScreen(GardenPoint(w.b.x * 1000, w.b.y * 1000)),
+        paint,
+      );
+    }
+  }
+
+  Rect _rectScreen(GardenRect r) => Rect.fromPoints(
+        cam.toScreen(GardenPoint(r.xMm, r.yMm)),
+        cam.toScreen(GardenPoint(r.rightMm, r.bottomMm)),
+      );
+
+  void _paintArea(Canvas canvas, Garden garden) {
+    final rect = _rectScreen(garden.area);
+    canvas.drawRect(
+      rect,
+      Paint()..color = Color(gardenGroundFill(garden.ground)),
+    );
+    // 草坪：加一层浅条纹暗示草纹（不引入图片资源）
+    if (garden.ground == GardenGround.lawn) {
+      final stripe = Paint()
+        ..color = Color(gardenGroundEdge(garden.ground))
+            .withValues(alpha: 0.18)
+        ..strokeWidth = 1.5;
+      for (var x = garden.area.xMm + 400; x < garden.area.rightMm; x += 800) {
+        canvas.drawLine(
+          cam.toScreen(GardenPoint(x, garden.area.yMm)),
+          cam.toScreen(GardenPoint(x, garden.area.bottomMm)),
+          stripe,
+        );
+      }
+    }
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = Color(gardenGroundEdge(garden.ground))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  void _paintAreaDraft(Canvas canvas) {
+    final r = gardenRectFromDrag(areaDraftA!, areaDraftB!, minMm: 1000);
+    final rect = _rectScreen(r);
+    final col = areaConflict ? JiajiaColors.err : JiajiaColors.accent;
+    canvas.drawRect(
+      rect,
+      Paint()..color = col.withValues(alpha: 0.10),
+    );
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = col
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  void _paintPath(Canvas canvas, GardenPath p, {required bool active}) {
+    if (p.pts.isEmpty) return;
+    final col = Color(kGardenPathFill);
+    final edge = active ? JiajiaColors.sel : Color(kGardenPathEdge);
+    final wpx = math.max(3.0, p.widthMm * cam.ppm);
+
+    Offset s(GardenPoint pt) => cam.toScreen(pt);
+
+    if (p.pts.length >= 2) {
+      final path = Path()..moveTo(s(p.pts.first).dx, s(p.pts.first).dy);
+      for (final pt in p.pts.skip(1)) {
+        path.lineTo(s(pt).dx, s(pt).dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = col
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = wpx
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+    // 顶点手柄：只在非「步道工具」时也画出来（用户能看出可拖点）
+    for (var i = 0; i < p.pts.length; i++) {
+      final pt = p.pts[i];
+      final isDragging = dragPathId == p.id && dragVertex == i;
+      final c = isDragging && dragVertexPos != null ? dragVertexPos! : pt;
+      final center = s(c);
+      canvas.drawCircle(center, 4, Paint()..color = Colors.white);
+      canvas.drawCircle(
+        center,
+        4,
+        Paint()
+          ..color = isDragging ? JiajiaColors.accent : edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+  }
+
+  void _paintDraftPath(Canvas canvas, GardenPath d) {
+    if (d.pts.isEmpty) return;
+    if (d.pts.length == 1) {
+      // 只有一个点：画个准星，提示「再点一下成段」
+      final c = cam.toScreen(d.pts.first);
+      canvas.drawCircle(c, 6, Paint()..color = JiajiaColors.accent);
+      return;
+    }
+    _paintPath(canvas, d, active: true);
+  }
+
+  void _paintItems(Canvas canvas) {
+    for (final it in plan.gardenItems.values) {
+      var x = it.xMm;
+      var y = it.yMm;
+      if (dragItemId == it.id && dragItemPos != null) {
+        x = dragItemPos!.xMm;
+        y = dragItemPos!.yMm;
+      }
+      final color = Color(it.matColor ?? gardenFallbackColor(it.type));
+      final center = cam.toScreen(GardenPoint(x, y));
+      final lpx = it.lMm * cam.ppm;
+      final wpx = it.wMm * cam.ppm;
+      final selected = selItemId == it.id;
+
+      switch (it.type) {
+        case GardenItemType.tree:
+          final r = math.max(lpx, wpx) / 2;
+          canvas.drawCircle(
+              center, r, Paint()..color = color.withValues(alpha: 0.85));
+          canvas.drawCircle(
+            center,
+            r,
+            Paint()
+              ..color = _darken(color)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5,
+          );
+          // 树干小点（占位剪影，形状细节留给 3D）
+          canvas.drawCircle(
+              center, math.max(2.0, r * 0.18), Paint()..color = _darken(color));
+        case GardenItemType.hedge:
+          final rect = Rect.fromCenter(
+              center: center, width: math.max(3, lpx), height: math.max(3, wpx));
+          canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.8));
+          canvas.drawRect(
+            rect,
+            Paint()
+              ..color = _darken(color)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1,
+          );
+        case GardenItemType.lawn:
+          final rect = Rect.fromCenter(
+              center: center, width: math.max(3, lpx), height: math.max(3, wpx));
+          canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.45));
+          canvas.drawRect(
+            rect,
+            Paint()
+              ..color = _darken(color)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1,
+          );
+        case GardenItemType.flowerBed:
+          final rect = Rect.fromCenter(
+              center: center, width: math.max(3, lpx), height: math.max(3, wpx));
+          canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.5));
+          canvas.drawRect(
+            rect,
+            Paint()
+              ..color = _darken(color)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5,
+          );
+          // 4 个花色点：花境的「花感」暗示
+          final dot = Paint()..color = _darken(color);
+          for (final o in const [
+            Offset(-0.25, -0.25),
+            Offset(0.25, -0.25),
+            Offset(-0.25, 0.25),
+            Offset(0.25, 0.25),
+          ]) {
+            canvas.drawCircle(
+              center + Offset(o.dx * rect.width, o.dy * rect.height),
+              math.max(1.5, rect.shortestSide * 0.06),
+              dot,
+            );
+          }
+      }
+      if (selected) {
+        final fp = itemFootprintAabb(GardenItem(
+          id: it.id,
+          type: it.type,
+          lMm: it.lMm,
+          wMm: it.wMm,
+          hMm: it.hMm,
+          xMm: x,
+          yMm: y,
+          rotDeg: it.rotDeg,
+        ));
+        canvas.drawRect(
+          _rectScreen(fp),
+          Paint()
+            ..color = JiajiaColors.sel
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+    }
+  }
+
+  static Color _darken(Color c) {
+    final hsl = HSLColor.fromColor(c);
+    return hsl.withLightness((hsl.lightness * 0.62).clamp(0.0, 1.0)).toColor();
+  }
+}

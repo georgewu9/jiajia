@@ -159,6 +159,24 @@
     glass: 0x99cde6      // 窗玻璃（半透明淡蓝）
   };
 
+  // ---------- v0.2.0 庭院配色（与 Dart garden_presets.dart 同源） ----------
+  // 单位：米。地面用比 2D 剪影略亮的同色系（白地面上的大色块不能太沉）。
+  // 取色比 2D 剪影深一档：场景是 ambient 0.72 + sun 0.85 的强光（现有白地/白墙
+  // 都按这个曝光调的），直接用 2D 的浅色会被冲成荧光色。
+  var GCOL = {
+    lawn: 0x7d9a5c,        // 草坪地（草绿系，曝光后 ≈ 明亮草绿）
+    paving: 0x9a9080,      // 铺装地（暖灰，曝光后 ≈ 浅米灰）
+    edge: 0x6d7a58,        // 区域边线
+    path: 0x8f8571,        // 步道面（比铺装深一档，两者能分层）
+    pathEdge: 0xa79c87,
+    trunk: 0x8b6f4e,       // 木棕（树干 / 花境边框）
+    lawnItem: 0x6b8e4e,
+    hedge: 0x4f7a3a,
+    tree: 0x7fa65b,
+    flowerBed: 0xd9534f,
+    flower: 0xe5c15a
+  };
+
   var scene = new THREE.Scene();
   scene.background = new THREE.Color(COL.sky);
   scene.fog = new THREE.Fog(0xd8eefb, 45, 110); // 远景雾与天蓝背景同色系
@@ -209,6 +227,7 @@
       root.remove(c);
     }
     wallAABB = [];
+    gardenDbg = [];
   }
 
   // 2D 平面坐标 (x, y) → 3D (x, y up?, z)
@@ -1043,6 +1062,178 @@
     });
   }
 
+
+  // ---------- v0.2.0 庭院：地面 / 步道 / 物品占位图元 ----------
+  // 数据口径：Dart 侧 mm，这里一律 /1000 转米；坐标 = 户型 2D 世界系
+  // （平面 y → 3D z），物品 (x,y) 是底面中心，与家具同约定。
+  var gardenDbg = []; // 本帧庭院 group（调试探针 debugGarden 用）
+
+  /// 物品颜色：matColor 是 ARGB/0xRRGGBB 混合口径 → 统一截低 24 位。
+  function gardenItemColor(i) {
+    var fallback = GCOL[i.type] || GCOL.lawnItem;
+    if (i.matColor == null) return fallback;
+    var n = Number(i.matColor);
+    if (!isFinite(n)) return fallback;
+    return n & 0xffffff;
+  }
+
+  function gardenGroundMat(ground) {
+    return new THREE.MeshStandardMaterial({
+      color: ground === 'paving' ? GCOL.paving : GCOL.lawn,
+      roughness: 0.95
+    });
+  }
+
+  /// 步道：每段一个窄盒（贴地）+ 拐点小圆柱补缝，避免折线拐角出现缺口。
+  function buildGardenPath(p) {
+    var g = new THREE.Group();
+    var pw = Math.max(0.1, (p.w || 600) / 1000);
+    var pts = [];
+    (p.pts || []).forEach(function (q) {
+      if (q && q.length >= 2) pts.push({ x: q[0] / 1000, z: q[1] / 1000 });
+    });
+    if (pts.length < 2) return g;
+    var mat = new THREE.MeshStandardMaterial({ color: GCOL.path, roughness: 0.9 });
+    for (var i = 1; i < pts.length; i++) {
+      var dx = pts[i].x - pts[i - 1].x;
+      var dz = pts[i].z - pts[i - 1].z;
+      var len = Math.sqrt(dx * dx + dz * dz);
+      if (len < 0.001) continue;
+      var seg = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.03, len), mat);
+      seg.position.set((pts[i].x + pts[i - 1].x) / 2, 0.035,
+          (pts[i].z + pts[i - 1].z) / 2);
+      // 盒体深度轴 = 局部 z；绕 y 转到段方向 (dx,dz)
+      seg.rotation.y = Math.atan2(dx, dz);
+      seg.userData = { kind: 'garden-path' };
+      g.add(seg);
+    }
+    // 拐点补圆（只补中间点）
+    for (var j = 1; j < pts.length - 1; j++) {
+      var joint = new THREE.Mesh(
+          new THREE.CylinderGeometry(pw / 2, pw / 2, 0.032, 12), mat);
+      joint.position.set(pts[j].x, 0.036, pts[j].z);
+      joint.userData = { kind: 'garden-path' };
+      g.add(joint);
+    }
+    return g;
+  }
+
+  /// 物品占位图元：类型 + 形态（variant）决定形状，颜色取 matColor/色板兜底。
+  /// 顶点预算远低于 P2 的 <800/件（这里只是剪影级占位，P2 换 OBJ 管线）。
+  function buildGardenItem(i) {
+    var g = new THREE.Group();
+    var l = Math.max(0.05, (i.l || 300) / 1000);
+    var w = Math.max(0.05, (i.w || 300) / 1000);
+    var h = Math.max(0.02, (i.h || 300) / 1000);
+    var col = gardenItemColor(i);
+    var mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
+    var v = i.variant || '';
+
+    if (i.type === 'lawn') {
+      // 草坪：薄平板（4cm），压在地面之上
+      var pad = new THREE.Mesh(new THREE.BoxGeometry(l, 0.04, w), mat);
+      pad.position.y = 0.04;
+      g.add(pad);
+    } else if (i.type === 'hedge') {
+      var body = new THREE.Mesh(new THREE.BoxGeometry(l, h, w), mat);
+      body.position.y = h / 2;
+      g.add(body);
+      if (v === 'round') {
+        // 圆头：沿长度方向的半圆柱顶（视觉上把方头磨圆）
+        var cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(w / 2, w / 2, l, 12), mat);
+        cap.rotation.z = Math.PI / 2;
+        cap.position.y = h;
+        g.add(cap);
+      }
+    } else if (i.type === 'tree') {
+      // 树干 + 冠（针叶=三层叠锥 / 阔叶=球 / 椭球冠=拉高球）
+      var trunkR = Math.max(0.04, Math.min(l, w) * 0.12);
+      var trunkH = h * 0.45;
+      var trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(trunkR, trunkR * 1.15, trunkH, 8),
+          new THREE.MeshStandardMaterial({ color: GCOL.trunk, roughness: 0.9 }));
+      trunk.position.y = trunkH / 2;
+      g.add(trunk);
+      var crownR = Math.max(l, w) / 2;
+      if (v === 'conifer') {
+        for (var k = 0; k < 3; k++) {
+          var ch = h * 0.28;
+          var cone = new THREE.Mesh(
+              new THREE.ConeGeometry(crownR * (1 - k * 0.22), ch, 8), mat);
+          cone.position.y = trunkH * 0.8 + ch * (k * 0.85 + 0.5);
+          g.add(cone);
+        }
+      } else {
+        var crown = new THREE.Mesh(new THREE.SphereGeometry(crownR, 12, 10), mat);
+        crown.position.y = trunkH + crownR * 0.9;
+        crown.scale.y = v === 'ellip' ? 1.35 : 0.85;
+        g.add(crown);
+      }
+    } else {
+      // 花境：木棕边框 + 花色种植面 + 少量花点
+      var frame = new THREE.Mesh(
+          new THREE.BoxGeometry(l, h * 0.3, w),
+          new THREE.MeshStandardMaterial({ color: GCOL.trunk, roughness: 0.9 }));
+      frame.position.y = h * 0.15;
+      g.add(frame);
+      var bed = new THREE.Mesh(
+          new THREE.BoxGeometry(l * 0.92, 0.04, w * 0.88), mat);
+      bed.position.y = h * 0.3;
+      g.add(bed);
+      var dots = Math.min(6, Math.max(2, Math.round(l / w)));
+      for (var d = 0; d < dots; d++) {
+        var dot = new THREE.Mesh(
+            new THREE.SphereGeometry(Math.min(0.09, w * 0.16), 8, 6),
+            new THREE.MeshStandardMaterial({ color: GCOL.flower }));
+        dot.position.set(
+            (d / Math.max(1, dots - 1) - 0.5) * l * 0.8,
+            h * 0.3 + 0.05,
+            ((d % 2) - 0.5) * w * 0.4);
+        g.add(dot);
+      }
+    }
+
+    g.position.set((i.x || 0) / 1000, 0, (i.y || 0) / 1000);
+    // 与家具同约定：平面顺时针 rot → three 绕 y 取负
+    g.rotation.y = -((i.rot || 0) * Math.PI / 180);
+    g.userData = { kind: 'garden-item', type: i.type, id: i.id };
+    return g;
+  }
+
+  /// 庭院整体：地面块 + 步道 + 物品。无 garden 键 → 什么都不加（旧户型零变化）。
+  function buildGarden(plan) {
+    var g = plan.garden;
+    if (!g || !g.area) return;
+    var a = g.area;
+    var w = Math.max(0.2, (a.w || 0) / 1000);
+    var d = Math.max(0.2, (a.h || 0) / 1000);
+    var cx = ((a.x || 0) + (a.w || 0) / 2) / 1000;
+    var cz = ((a.y || 0) + (a.h || 0) / 2) / 1000;
+
+    var grp = new THREE.Group();
+    grp.name = 'garden';
+    // 地面：薄盒略抬 12mm，避开与白地面的 z-fighting
+    var ground = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, d),
+        gardenGroundMat(g.ground));
+    ground.position.set(cx, 0.012, cz);
+    ground.userData = { kind: 'garden-ground' };
+    grp.add(ground);
+    grp.add(new THREE.LineSegments(
+        new THREE.EdgesGeometry(ground.geometry),
+        new THREE.LineBasicMaterial({ color: GCOL.edge, transparent: true,
+          opacity: 0.75 })));
+
+    (g.paths || []).forEach(function (p) { grp.add(buildGardenPath(p)); });
+    (plan.gardenItems || []).forEach(function (i) {
+      if (!i || !i.id) return;
+      grp.add(buildGardenItem(i));
+    });
+
+    root.add(grp);
+    gardenDbg = [grp];
+  }
+
   function boundsOf(plan) {
     var b = { minX: 0, minY: 0, maxX: 4, maxY: 4 };
     plan.walls.forEach(function (w) {
@@ -1051,6 +1242,14 @@
       b.minY = Math.min(b.minY, w.ay, w.by);
       b.maxY = Math.max(b.maxY, w.ay, w.by);
     });
+    // v0.2.0：庭院区域也算进包围盒 —— 地面板要盖住庭院，视角中心也含它
+    if (plan.garden && plan.garden.area) {
+      var ga = plan.garden.area;
+      b.minX = Math.min(b.minX, ga.x / 1000);
+      b.maxX = Math.max(b.maxX, (ga.x + ga.w) / 1000);
+      b.minY = Math.min(b.minY, ga.y / 1000);
+      b.maxY = Math.max(b.maxY, (ga.y + ga.h) / 1000);
+    }
     return b;
   }
 
@@ -1135,6 +1334,8 @@
     buildFloor(b);
     buildWalls(plan);
     buildItems(plan);
+    gardenDbg = [];
+    buildGarden(plan); // v0.2.0：无 garden 键 → no-op（旧行为零变化）
 
     var c = centerOf(plan);
     if (mode === 'top') {
@@ -1153,7 +1354,9 @@
     }
     if (controls) controls.target.copy(c);
     post({ type: 'planLoaded', walls: plan.walls.length,
-        items: plan.items.length });
+        items: plan.items.length,
+        garden: (plan.gardenItems || []).length,
+        gardenPaths: plan.garden ? (plan.garden.paths || []).length : 0 });
   }
 
   window.jiajia = {
@@ -1259,6 +1462,52 @@
           +hits[0].point.y.toFixed(3), +hits[0].point.z.toFixed(3)] : null };
     },
     // v0.1.34：OBJ 文本解析统计（复用 viewer 内 parseOBJ；验证面数/字符数不被截断）
+    // v0.2.0 庭院探针：结构化返回，自动化验证「数据到了 3D 且真的建了图元」。
+    debugGarden: function () {
+      var g = lastPlan && lastPlan.garden;
+      if (!g) return null;
+      var counts = { ground: 0, path: 0, item: 0, meshes: 0 };
+      gardenDbg.forEach(function (grp) {
+        grp.traverse(function (o) {
+          if (o.isMesh) counts.meshes++;
+          var k = o.userData && o.userData.kind;
+          if (k === 'garden-ground') counts.ground++;
+          else if (k === 'garden-path') counts.path++;
+          else if (k === 'garden-item') counts.item++;
+        });
+      });
+      return {
+        area: g.area,
+        ground: g.ground,
+        paths: (g.paths || []).length,
+        items: (lastPlan.gardenItems || []).length,
+        meshes: counts.meshes,
+        groundMeshes: counts.ground,
+        pathMeshes: counts.path,
+        itemMeshes: counts.item
+      };
+    },
+    // v0.2.0 庭院：每个图元的世界包围盒 + 材质色（自动化验位置/旋转/色值）。
+    debugGardenBoxes: function () {
+      var out = [];
+      gardenDbg.forEach(function (grp) {
+        grp.updateMatrixWorld(true);
+        grp.traverse(function (o) {
+          if (!o.isMesh) return;
+          var box = new THREE.Box3().setFromObject(o);
+          out.push({
+            kind: (o.userData && o.userData.kind) || '',
+            color: o.material && o.material.color
+                ? '#' + o.material.color.getHexString() : '',
+            min: [+box.min.x.toFixed(3), +box.min.y.toFixed(3),
+              +box.min.z.toFixed(3)],
+            max: [+box.max.x.toFixed(3), +box.max.y.toFixed(3),
+              +box.max.z.toFixed(3)]
+          });
+        });
+      });
+      return out;
+    },
     modelStats: function (mid) {
       var m = (window.JJ_MODELS && window.JJ_MODELS[mid]) ||
               (window.JJ_EXT_MODELS && window.JJ_EXT_MODELS[mid]);
