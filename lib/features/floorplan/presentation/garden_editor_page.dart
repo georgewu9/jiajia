@@ -9,8 +9,12 @@ import '../../viewer3d/viewer3d_page.dart';
 import '../domain/floor_plan.dart';
 import '../domain/garden_data.dart';
 import '../domain/garden_geometry.dart';
+import '../domain/garden_mesh_builder.dart';
 import '../domain/garden_presets.dart';
+import '../domain/photo_analyzer.dart';
 import '../state/editor_doc.dart';
+import 'garden_photo_pick.dart';
+import 'garden_turntable.dart';
 import 'plan_palette.dart';
 
 /// 庭院编辑器（v0.2.0 P1）：「户型编辑器 → 顶栏庭院」进入。
@@ -20,8 +24,9 @@ import 'plan_palette.dart';
 ///  · 数据 = [editorDocProvider] 里同一份 FloorPlan（garden / gardenItems）；
 ///  · 本文件只做「屏幕 px → mm → 调纯函数 → 写回 + 提示」。
 ///
-/// 不做的（P2/P3）：拍照取色、4 型参数化低模、3D 转台预览、相机权限流。
-/// 物品只落「类型 / 形态 / LWH / 色板色」，照片一律不碰。
+/// 不做（留给后续单）：相机权限流（P3）、3D 侧物品点选/拖动/缩放/删除。
+/// P2 已叠：拍照取色（[pickGardenPhotoColor]，只落 matColor）、参数化低模
+/// （[buildGardenMesh]，3D 同源）、转台预览（[GardenTurntable]）、rotDeg 旋转 UI。
 enum GardenTool { area, path, item }
 
 /// 庭院页自己的画布相机（mm 世界 ↔ px）。
@@ -82,7 +87,10 @@ class GardenCam {
 }
 
 class GardenEditorPage extends ConsumerStatefulWidget {
-  const GardenEditorPage({super.key});
+  /// 测试注入：照片取色回调（真机为 null → 走系统相册 + 解码）。
+  final Future<PhotoColor?> Function()? photoPick;
+
+  const GardenEditorPage({super.key, this.photoPick});
 
   @override
   ConsumerState<GardenEditorPage> createState() => _GardenEditorPageState();
@@ -494,6 +502,7 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
       backgroundColor: JiajiaColors.surface,
       builder: (_) => _AddGardenItemSheet(
         nextId: _nextId('g', plan.gardenItems.keys),
+        photoPick: widget.photoPick,
       ),
     );
     if (created == null || !mounted) return;
@@ -564,6 +573,74 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
     ref.read(editorDocProvider.notifier).mutate((p) => p.gardenItems.remove(id));
     setState(() => _selItemId = null);
     _toast(t('garden_item_deleted'));
+  }
+
+  /// 当前操作对象：优先选中件，否则第一件（转台/旋转按钮随时可用）。
+  GardenItem? _activeItem(FloorPlan plan) {
+    final id = _selItemId;
+    if (id != null && plan.gardenItems.containsKey(id)) {
+      return plan.gardenItems[id];
+    }
+    if (plan.gardenItems.isEmpty) return null;
+    return plan.gardenItems.values.first;
+  }
+
+  String _itemName(GardenItem it) {
+    final type = switch (it.type) {
+      GardenItemType.lawn => t('garden_item_lawn'),
+      GardenItemType.hedge => t('garden_item_hedge'),
+      GardenItemType.tree => t('garden_item_tree'),
+      GardenItemType.flowerBed => t('garden_item_flower_bed'),
+    };
+    final v = switch (it.variant) {
+      GardenVariants.conifer => t('garden_variant_conifer'),
+      GardenVariants.broad => t('garden_variant_broad'),
+      GardenVariants.ellip => t('garden_variant_ellip'),
+      GardenVariants.square => t('garden_variant_square'),
+      GardenVariants.round => t('garden_variant_round'),
+      _ => null,
+    };
+    return v == null ? type : '$type · $v';
+  }
+
+  /// 转台预览：几何与 3D 场景同源（[buildGardenMeshForItem]），照片主色盖在
+  /// mesh 的主色 role 上（其余 role 用网格自带色）。
+  Future<void> _openItemPreview(FloorPlan plan) async {
+    final it = _activeItem(plan);
+    if (it == null) return;
+    await showGardenTurntable(
+      context,
+      mesh: buildGardenMeshForItem(it),
+      tint: it.matColor == null ? null : Color(it.matColor!),
+      subtitle: '${_itemName(it)} · '
+          '${it.lMm.round()}×${it.wMm.round()}×${it.hMm.round()} mm · '
+          '${it.rotDeg.round()}°',
+    );
+  }
+
+  /// 2D 编辑器内旋转（rotDeg 数据模型已有；每次 15°）。
+  void _rotateItem(FloorPlan plan, double delta) {
+    final it = _activeItem(plan);
+    if (it == null) return;
+    final rot = ((it.rotDeg + delta) % 360 + 360) % 360;
+    final next = GardenItem(
+      id: it.id,
+      type: it.type,
+      variant: it.variant,
+      lMm: it.lMm,
+      wMm: it.wMm,
+      hMm: it.hMm,
+      xMm: it.xMm,
+      yMm: it.yMm,
+      rotDeg: rot,
+      mat: it.mat,
+      matColor: it.matColor,
+    );
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      p.gardenItems[it.id] = next;
+    });
+    setState(() => _selItemId = it.id);
+    _toast(t('garden_rotated', args: [rot.round()]));
   }
 
   // ---------------- 点击 / 长按 ----------------
@@ -1006,6 +1083,34 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
             ),
           ),
         ),
+        if (items > 0)
+          TextButton.icon(
+            key: const ValueKey('garden_preview_btn'),
+            onPressed: () => _openItemPreview(plan),
+            icon: const Icon(Icons.threed_rotation,
+                size: 16, color: JiajiaColors.accent),
+            label: Text(
+              t('garden_preview'),
+              style:
+                  const TextStyle(fontSize: 12, color: JiajiaColors.accent),
+            ),
+          ),
+        if (_selItemId != null) ...[
+          IconButton(
+            key: const ValueKey('garden_rotate_left'),
+            tooltip: t('garden_rotate_left'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.rotate_left, size: 18),
+            onPressed: () => _rotateItem(plan, -15),
+          ),
+          IconButton(
+            key: const ValueKey('garden_rotate_right'),
+            tooltip: t('garden_rotate_right'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.rotate_right, size: 18),
+            onPressed: () => _rotateItem(plan, 15),
+          ),
+        ],
         if (_selItemId != null)
           TextButton(
             onPressed: () => _deleteItem(_selItemId!),
@@ -1055,9 +1160,16 @@ class _GardenEditorPageState extends ConsumerState<GardenEditorPage> {
 // ---------------------------------------------------------------------------
 
 class _AddGardenItemSheet extends StatefulWidget {
-  const _AddGardenItemSheet({required this.nextId});
+  const _AddGardenItemSheet({
+    required this.nextId,
+    this.photoPick,
+  });
 
   final String nextId;
+
+  /// 测试注入点：返回照片主色（null = 取消/失败）。
+  /// 真机为 null → 走 [pickGardenPhotoColor]（系统相册 + 解码取色）。
+  final Future<PhotoColor?> Function()? photoPick;
 
   @override
   State<_AddGardenItemSheet> createState() => _AddGardenItemSheetState();
@@ -1070,6 +1182,10 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
   late final TextEditingController _w;
   late final TextEditingController _h;
   int _color = gardenFallbackColor(GardenItemType.tree);
+  GardenMaterial _mat = GardenMaterial.palette;
+  bool _photoBusy = false;
+  bool _photoFailed = false;
+  bool _photoDone = false;
 
   @override
   void initState() {
@@ -1114,6 +1230,35 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
       _w.text = '${d.wMm.round()}';
       _h.text = '${d.hMm.round()}';
       _color = gardenFallbackColor(tp);
+      _mat = GardenMaterial.palette; // 换类型 = 换色板语义，照片色不再适用
+      _photoDone = false;
+      _photoFailed = false;
+    });
+  }
+
+  /// 拍照/相册取色。失败不写 matColor（保持当前色板色），只在面板内提示。
+  Future<void> _pickPhoto() async {
+    if (_photoBusy) return;
+    setState(() {
+      _photoBusy = true;
+      _photoFailed = false;
+    });
+    PhotoColor? got;
+    try {
+      got = await (widget.photoPick ?? pickGardenPhotoColor)();
+    } catch (_) {
+      got = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _photoBusy = false;
+      if (got == null || !got.fromImage) {
+        _photoFailed = true;
+      } else {
+        _color = got.argb; // 落 matColor（ARGB，不存图）
+        _mat = GardenMaterial.photo;
+        _photoDone = true;
+      }
     });
   }
 
@@ -1133,7 +1278,7 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
         // 初始落点 = 区域中心（区域中心由调用方后续夹到合法位置）
         xMm: 0,
         yMm: 0,
-        mat: GardenMaterial.palette,
+        mat: _mat,
         matColor: _color,
       ),
     );
@@ -1208,7 +1353,8 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
             ),
             const SizedBox(height: 12),
             Text(
-              '${t('garden_color')} · ${t('garden_mat_palette')}',
+              '${t('garden_color')} · '
+              '${_mat == GardenMaterial.photo ? t('garden_photo_taken') : t('garden_mat_palette')}',
               style:
                   const TextStyle(fontSize: 12, color: JiajiaColors.text2),
             ),
@@ -1218,7 +1364,12 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
               children: [
                 for (final c in palette)
                   GestureDetector(
-                    onTap: () => setState(() => _color = c),
+                    onTap: () => setState(() {
+                      _color = c;
+                      _mat = GardenMaterial.palette;
+                      _photoDone = false;
+                      _photoFailed = false;
+                    }),
                     child: Container(
                       width: 32,
                       height: 32,
@@ -1236,6 +1387,47 @@ class _AddGardenItemSheetState extends State<_AddGardenItemSheet> {
                   ),
               ],
             ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('garden_photo_pick'),
+                  onPressed: _photoBusy ? null : _pickPhoto,
+                  icon: const Icon(Icons.photo_camera_outlined, size: 16),
+                  label: Text(
+                    _photoBusy
+                        ? t('garden_photo_busy')
+                        : t('garden_photo_pick'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (_photoDone)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Color(_color),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: JiajiaColors.line),
+                    ),
+                    child: Text(
+                      '#${(gardenRgbOf(_color)).toRadixString(16).toUpperCase().padLeft(6, '0')}',
+                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                    ),
+                  ),
+              ],
+            ),
+            if (_photoFailed)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  t('garden_photo_failed'),
+                  key: const ValueKey('garden_photo_failed'),
+                  style: const TextStyle(
+                      fontSize: 11, color: JiajiaColors.err),
+                ),
+              ),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -1516,52 +1708,19 @@ class _GardenPainter extends CustomPainter {
           canvas.drawCircle(
               center, math.max(2.0, r * 0.18), Paint()..color = _darken(color));
         case GardenItemType.hedge:
-          final rect = Rect.fromCenter(
-              center: center, width: math.max(3, lpx), height: math.max(3, wpx));
-          canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.8));
-          canvas.drawRect(
-            rect,
-            Paint()
-              ..color = _darken(color)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1,
-          );
+          _paintRotatedRect(canvas, center, lpx, wpx, it.rotDeg,
+              fill: color.withValues(alpha: 0.8), stroke: _darken(color));
         case GardenItemType.lawn:
-          final rect = Rect.fromCenter(
-              center: center, width: math.max(3, lpx), height: math.max(3, wpx));
-          canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.45));
-          canvas.drawRect(
-            rect,
-            Paint()
-              ..color = _darken(color)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1,
-          );
+          _paintRotatedRect(canvas, center, lpx, wpx, it.rotDeg,
+              fill: color.withValues(alpha: 0.45),
+              stroke: _darken(color));
         case GardenItemType.flowerBed:
-          final rect = Rect.fromCenter(
-              center: center, width: math.max(3, lpx), height: math.max(3, wpx));
-          canvas.drawRect(rect, Paint()..color = color.withValues(alpha: 0.5));
-          canvas.drawRect(
-            rect,
-            Paint()
-              ..color = _darken(color)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.5,
-          );
-          // 4 个花色点：花境的「花感」暗示
-          final dot = Paint()..color = _darken(color);
-          for (final o in const [
-            Offset(-0.25, -0.25),
-            Offset(0.25, -0.25),
-            Offset(-0.25, 0.25),
-            Offset(0.25, 0.25),
-          ]) {
-            canvas.drawCircle(
-              center + Offset(o.dx * rect.width, o.dy * rect.height),
-              math.max(1.5, rect.shortestSide * 0.06),
-              dot,
-            );
-          }
+          _paintRotatedRect(canvas, center, lpx, wpx, it.rotDeg,
+              fill: color.withValues(alpha: 0.5),
+              stroke: _darken(color),
+              strokeWidth: 1.5,
+              dotCount: 4,
+              dotColor: _darken(color));
       }
       if (selected) {
         final fp = itemFootprintAabb(GardenItem(
@@ -1583,6 +1742,50 @@ class _GardenPainter extends CustomPainter {
         );
       }
     }
+  }
+
+  /// 画一个按 [rotDeg] 旋转的占地矩形（矩形类物品共用）。
+  /// 花点也在同一旋转坐标系里画，保持「花随物品转」。
+  void _paintRotatedRect(
+    Canvas canvas,
+    Offset center,
+    double lpx,
+    double wpx,
+    double rotDeg, {
+    required Color fill,
+    required Color stroke,
+    double strokeWidth = 1,
+    int dotCount = 0,
+    Color? dotColor,
+  }) {
+    final l = math.max(3.0, lpx);
+    final w = math.max(3.0, wpx);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(rotDeg * math.pi / 180);
+    final rect = Rect.fromCenter(center: Offset.zero, width: l, height: w);
+    canvas.drawRect(rect, Paint()..color = fill);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = stroke
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
+    if (dotCount > 0) {
+      final dot = Paint()..color = dotColor ?? stroke;
+      final r = math.max(1.5, rect.shortestSide * 0.06);
+      for (final o in const [
+        Offset(-0.25, -0.25),
+        Offset(0.25, -0.25),
+        Offset(-0.25, 0.25),
+        Offset(0.25, 0.25),
+      ].take(dotCount)) {
+        canvas.drawCircle(
+            Offset(o.dx * rect.width, o.dy * rect.height), r, dot);
+      }
+    }
+    canvas.restore();
   }
 
   static Color _darken(Color c) {

@@ -1068,6 +1068,86 @@
   // （平面 y → 3D z），物品 (x,y) 是底面中心，与家具同约定。
   var gardenDbg = []; // 本帧庭院 group（调试探针 debugGarden 用）
 
+  // ---------- v0.2.0 P2：参数化低模（Dart GardenMeshBuilder 下发） ----------
+  // plan.gardenMeshes = { "tree|conifer|300|300|4500": {n,n_en,cat,cat_en,w,d,h,c,o,mc}, ... }
+  // 条目 schema 与 JJ_MODELS 完全一致 → 直接复用同一条 parseOBJ；颜色按 mc 分组。
+  // 查不到（旧 JS/旧数据/尺寸变了）→ buildGardenItem 继续走 P1 占位图元，永不空白。
+  var gardenMeshTable = {};
+  var gardenMeshCache = {};
+  // 主色 role：照片取色（i.matColor）只染这一档，其余材质保持网格自带色。
+  var GARDEN_PRIMARY_ROLE = {
+    lawn: 'slab', hedge: 'body', tree: 'crown', flowerBed: 'bed'
+  };
+
+  function gardenMeshKeyOf(i) {
+    return (i.type || '') + '|' + (i.variant || '') + '|' +
+        Math.round(i.l || 0) + '|' + Math.round(i.w || 0) + '|' +
+        Math.round(i.h || 0);
+  }
+
+  // JJ_MODELS 形状的庭院网格条目 → THREE.Group（同 parseOBJ 管线）。
+  /// 与内置模型的差别：三轴 fit 到条目 w/d/h（Dart 已按实际尺寸生成，fit 只
+  /// 吸收 OBJ 4 位小数的舍入）；主色 role 打 userData 供 matColor 覆盖。
+  function gardenMeshGeometry(key, def) {
+    if (gardenMeshCache[key]) return gardenMeshCache[key];
+    if (!def || !def.o) return null;
+    var parsed = parseOBJ(def.o);
+    if (!parsed.verts.length || !parsed.mats.length) return null;
+    var mc = def.mc || {};
+    var type = String(key).split('|')[0];
+    var primary = GARDEN_PRIMARY_ROLE[type] || null;
+    var meshes = [];
+    for (var i = 0; i < parsed.mats.length; i++) {
+      var matName = parsed.mats[i];
+      var arr = parsed.groups[matName];
+      if (!arr || arr.length < 3) continue;
+      var geo = new THREE.BufferGeometry();
+      var pos = new Float32Array(arr.length * 3);
+      for (var a = 0; a < arr.length; a++) {
+        var v = parsed.verts[arr[a] - 1];
+        if (!v) continue;
+        pos[a * 3] = v[0]; pos[a * 3 + 1] = v[1]; pos[a * 3 + 2] = v[2];
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.computeVertexNormals();
+      var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: parseHexColor(mc[matName], def.c), side: THREE.DoubleSide,
+        roughness: 0.85
+      }));
+      mesh.userData = { gardenRole: matName, gardenPrimary: matName === primary };
+      meshes.push(mesh);
+    }
+    if (!meshes.length) return null;
+    var inner = new THREE.Group();
+    meshes.forEach(function (m) { inner.add(m); });
+    // 三轴 fit（w=长/x、d=宽/z、h=高/y）
+    var bb = new THREE.Box3().setFromObject(inner);
+    var size = bb.getSize(new THREE.Vector3());
+    var tw = def.w > 0 ? def.w : size.x;
+    var td = def.d > 0 ? def.d : size.z;
+    var th = def.h > 0 ? def.h : size.y;
+    inner.scale.set(size.x > 1e-6 ? tw / size.x : 1,
+                    size.y > 1e-6 ? th / size.y : 1,
+                    size.z > 1e-6 ? td / size.z : 1);
+    inner.updateMatrixWorld(true);
+    bb = new THREE.Box3().setFromObject(inner);
+    var c = bb.getCenter(new THREE.Vector3());
+    inner.position.x = -c.x;
+    inner.position.z = -c.z;
+    inner.position.y = -bb.min.y; // 落地面
+    var outer = new THREE.Group();
+    outer.add(inner);
+    gardenMeshCache[key] = outer;
+    return outer;
+  }
+
+  // 调试探针用：条目 OBJ 的顶点数（不建 THREE 几何）。
+  function gardenMeshVertexCount(def) {
+    if (!def || !def.o) return 0;
+    return parseOBJ(def.o).verts.length;
+  }
+
+
   /// 物品颜色：matColor 是 ARGB/0xRRGGBB 混合口径 → 统一截低 24 位。
   function gardenItemColor(i) {
     var fallback = GCOL[i.type] || GCOL.lawnItem;
@@ -1128,6 +1208,33 @@
     var col = gardenItemColor(i);
     var mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 });
     var v = i.variant || '';
+
+    // P2：优先用 Dart 下发的参数化低模（JJ_MODELS 形状条目）。
+    // 主色 role 用 matColor 覆盖（照片取色），其余 role（树干/边框/花点）保持网格色。
+    var mkey = gardenMeshKeyOf(i);
+    var mdef = gardenMeshTable[mkey];
+    if (mdef) {
+      var proto = gardenMeshGeometry(mkey, mdef);
+      if (proto) {
+        var inst = proto.clone(true);
+        var tint = (i.matColor == null) ? null : Number(i.matColor);
+        if (tint != null && isFinite(tint)) {
+          var tc = tint & 0xffffff;
+          inst.traverse(function (o) {
+            if (o.isMesh && o.userData && o.userData.gardenPrimary) {
+              o.material = o.material.clone();
+              o.material.color.setHex(tc);
+            }
+          });
+        }
+        g.add(inst);
+        g.position.set((i.x || 0) / 1000, 0, (i.y || 0) / 1000);
+        g.rotation.y = -((i.rot || 0) * Math.PI / 180);
+        g.userData = { kind: 'garden-item', type: i.type, id: i.id,
+                       mesh: mkey };
+        return g;
+      }
+    }
 
     if (i.type === 'lawn') {
       // 草坪：薄平板（4cm），压在地面之上
@@ -1329,6 +1436,7 @@
     doorsDbg = []; windowsDbg = []; extOpeningsDbg = []; wallSlicesDbg = [];
     var plan = JSON.parse(jsonStr);
     lastPlan = plan;
+    gardenMeshTable = plan.gardenMeshes || {}; // P2：参数化低模运行表（可缺省）
     updateHint(); // 首次拿到户型 → 提示条从「等待」换成视角提示
     var b = boundsOf(plan);
     buildFloor(b);
@@ -1409,6 +1517,30 @@
                 +box.min.z.toFixed(3)] });
       });
       return out;
+    },
+    // v0.2.0 P2 调试探针：庭院物品网格（几何来源 / 顶点数 / 材质 role）
+    debugGarden: function () {
+      var items = [];
+      gardenDbg.forEach(function (grp) {
+        grp.children.forEach(function (o) {
+          if (!o.userData || o.userData.kind !== 'garden-item') return;
+          var meshes = 0, verts = 0, roles = {};
+          o.traverse(function (c) {
+            if (c.isMesh && c.geometry && c.geometry.attributes.position) {
+              meshes++;
+              verts += c.geometry.attributes.position.count;
+              if (c.userData && c.userData.gardenRole) {
+                roles[c.userData.gardenRole] = 1;
+              }
+            }
+          });
+          items.push({ id: o.userData.id, type: o.userData.type,
+            mesh: o.userData.mesh || null, meshes: meshes, verts: verts,
+            roles: Object.keys(roles) });
+        });
+      });
+      var keys = Object.keys(gardenMeshTable);
+      return { meshCount: keys.length, keys: keys, items: items };
     },
     // v0.1.34：洞口外部 CC0 门窗实模探针（尺寸/网格数，自动化验证用）
     debugExtOpenings: function () {

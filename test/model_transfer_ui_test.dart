@@ -42,6 +42,7 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump();
     return (container, store);
   }
 

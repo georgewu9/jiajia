@@ -8,6 +8,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../../app/i18n.dart';
 import '../../../app/theme.dart';
 import '../../../diag/boot_log.dart' show bootLog;
+import '../floorplan/domain/garden_mesh_builder.dart';
 import '../floorplan/state/editor_doc.dart';
 import '../floorplan/state/lib_models_store.dart';
 
@@ -116,6 +117,9 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
     if (c == null || !_jsReady) return;
     final plan = ref.read(editorDocProvider).plan;
     final data = plan.toJson();
+    // P2：庭院参数化低模（JJ_MODELS 形状条目，按 type|variant|尺寸 去重）。
+    // 只含实际用到的组合；空庭院 = 空 map，viewer.js 回退 P1 占位图元。
+    data['gardenMeshes'] = gardenMeshPayload(plan.gardenItems.values);
     // 模型库：只下发本户型 items 引用到的条（OBJ 文本可达 MB 级，不能全量塞）。
     // 读库失败/库缺失 → 空数组，viewer.js 对 kind=lib 回退占位盒 + 名字。
     try {

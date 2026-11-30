@@ -685,6 +685,22 @@ const Map<String, L10nEntry> kStrings = {
   'garden_dim_w': (zh: '宽 (mm)', en: 'W (mm)'),
   'garden_dim_h': (zh: '高 (mm)', en: 'H (mm)'),
   'garden_mat_palette': (zh: '色板', en: 'Palette'),
+  // P2：照片取色 / 转台预览 / 物品旋转
+  'garden_photo_pick': (zh: '拍照取色', en: 'Pick color from photo'),
+  'garden_photo_taken': (zh: '已从照片取色', en: 'Color picked from photo'),
+  'garden_photo_failed': (
+    zh: '取色失败：照片读不出来，已用色板色',
+    en: 'Could not read that photo — using the palette color',
+  ),
+  'garden_photo_busy': (zh: '正在取色…', en: 'Reading color…'),
+  'garden_preview': (zh: '转台预览', en: 'Turntable preview'),
+  'garden_preview_hint': (
+    zh: '左右拖动旋转 · 双击复位',
+    en: 'Drag sideways to rotate · double-tap to reset',
+  ),
+  'garden_rotate_left': (zh: '左转', en: 'Rotate left'),
+  'garden_rotate_right': (zh: '右转', en: 'Rotate right'),
+  'garden_rotated': (zh: '旋转 {0}°', en: 'Rotated {0}°'),
   'garden_color': (zh: '颜色', en: 'Color'),
   'garden_place': (zh: '放入庭院', en: 'Place in courtyard'),
   'garden_placed': (zh: '已放入庭院', en: 'Placed in courtyard'),

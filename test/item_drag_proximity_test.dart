@@ -25,6 +25,7 @@ void main() {
       child: const MaterialApp(home: FloorplanEditorPage()),
     ));
     await tester.pump();
+    await tester.pump();
     return (container, tester);
   }
 

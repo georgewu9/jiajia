@@ -45,6 +45,7 @@ dependencies:
   flutter_lints: ^6.0.0
   webview_flutter_android: ^4.14.1
   file_picker: ^13.4.0
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
