@@ -8,6 +8,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../../app/i18n.dart';
 import '../../../app/theme.dart';
 import '../../../diag/boot_log.dart' show bootLog;
+import '../floorplan/state/courtyard_tex_store.dart';
 import '../floorplan/state/editor_doc.dart';
 import '../floorplan/state/lib_models_store.dart';
 
@@ -121,6 +122,28 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
     await c.runJavaScript(
         "window.jiajia.setPlan(${_jsStringLiteral(json)}, "
         "${_jsStringLiteral(ref.read(languageProvider))})");
+    await _pushItemTextures();
+  }
+
+  /// v0.3.0：庭院照片贴图。plan 里每件带 tex 的 item → 读文件 → dataUrl →
+  /// setItemTex(itemId, dataUrl)。缺失/读失败静默跳过（3D 回退 mc 色块）。
+  Future<void> _pushItemTextures() async {
+    final c = _ctrl;
+    if (c == null || !_jsReady) return;
+    final plan = ref.read(editorDocProvider).plan;
+    for (final it in plan.items.values) {
+      final tex = it.tex;
+      if (tex == null || tex.isEmpty) continue;
+      String? dataUrl;
+      try {
+        dataUrl = await CourtyardTexStore.dataUrl(tex);
+      } catch (_) {
+        dataUrl = null;
+      }
+      if (dataUrl == null) continue;
+      await c.runJavaScript('window.jiajia.setItemTex('
+          '${_jsStringLiteral(it.id)}, ${_jsStringLiteral(dataUrl)})');
+    }
   }
 
   /// 语言切换通道：JS 侧重建提示条/滑杆名/占位盒名字贴图。

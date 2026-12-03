@@ -191,6 +191,7 @@
   var moveVec = { x: 0, z: 0 }; // 摇杆
   var keys = {};
   var lastPlan = null;
+  var lastPlanStr = null; // 原始 JSON 串（clearItemTex 重建用）
   var doorsDbg = [], windowsDbg = []; // 调试：门窗实体引用
   var extOpeningsDbg = []; // v0.1.34：洞口外部 CC0 门窗实模（Group，debugExtOpenings 用）
   // v0.1.35：墙面切片登记（每段墙盒 Group）。调试探针 debugWallSlices/debugWallProbe 用；
@@ -458,29 +459,51 @@
   // ---------- 素材模型（原 app OBJ/MTL，内嵌于 models.js） ----------
   // 解析 OBJ 文本 → 按 usemtl 分组的面板；归一化：模型 y 轴竖直，
   // scale = 目标高 / 模型高，落地面、x/z 居中。
+  // v0.3.0 庭院 v2：顺带解析 vt（照片贴图面）。每组同时返回与顶点平行的 uv
+  // 数组；组内任一面缺 vt → 该组 uv 置 null（viewer 侧回退色块，不半贴）。
   function parseOBJ(txt) {
-    var verts = [], groups = {}, cur = 'default', mats = [];
+    var verts = [], uvs = [], groups = {}, cur = 'default', mats = [];
+    var groupUv = {};   // mat → 与 groups[mat] 平行的 [u,v,u,v...]（含 null 标记）
+    var groupHasUv = {}; // mat → bool（出现缺 vt 的面即 false）
     var lines = txt.split('\n');
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (line.charAt(0) === 'v' && line.charAt(1) === ' ') {
         var p = line.trim().split(/\s+/);
         verts.push([+p[1], +p[2], +p[3]]);
+      } else if (line.charAt(0) === 'v' && line.charAt(1) === 't') {
+        var q = line.trim().split(/\s+/);
+        uvs.push([+q[1], +q[2]]);
       } else if (line.indexOf('usemtl') === 0) {
         cur = line.trim().split(/\s+/)[1] || 'default';
       } else if (line.charAt(0) === 'f') {
         if (mats.indexOf(cur) < 0) mats.push(cur);
-        var t = line.trim().split(/\s+/), idx = [];
-        for (var k = 1; k < t.length; k++) idx.push(+t[k].split('/')[0]);
+        var t = line.trim().split(/\s+/), idx = [], uvIdx = [];
+        for (var k = 1; k < t.length; k++) {
+          var parts = t[k].split('/');
+          idx.push(+parts[0]);
+          uvIdx.push(parts.length > 1 && parts[1] ? +parts[1] : 0);
+        }
         if (idx.length < 3) continue;
-        if (!groups[cur]) groups[cur] = [];
-        var g = groups[cur];
+        if (!groups[cur]) { groups[cur] = []; groupUv[cur] = []; groupHasUv[cur] = true; }
+        var g = groups[cur], gu = groupUv[cur];
+        var hasAll = true;
+        for (var m = 0; m < idx.length; m++) {
+          if (!uvIdx[m] || !uvs[uvIdx[m] - 1]) hasAll = false;
+        }
+        if (!hasAll) groupHasUv[cur] = false;
         for (var j = 1; j < idx.length - 1; j++) {
-          g.push(idx[0], idx[j], idx[j + 1]);
+          [idx[0], idx[j], idx[j + 1]].forEach(function (vi, n) {
+            g.push(vi);
+            var ui = uvIdx[n === 0 ? 0 : (n === 1 ? j : j + 1)];
+            var uv = ui && uvs[ui - 1] ? uvs[ui - 1] : [0, 0];
+            gu.push(uv[0], uv[1]);
+          });
         }
       }
     }
-    return { verts: verts, groups: groups, mats: mats };
+    return { verts: verts, uvs: uvs, groups: groups, mats: mats,
+             groupUv: groupUv, groupHasUv: groupHasUv };
   }
 
   // v0.1.32：mc 里的颜色既可能是 '#FFFFFF' 也可能是 '0xFFFFFF'（models.js 用 0x 前缀），
@@ -512,10 +535,17 @@
         pos[a * 3] = v[0]; pos[a * 3 + 1] = v[1]; pos[a * 3 + 2] = v[2];
       }
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      var gu = parsed.groupUv ? parsed.groupUv[matName] : null;
+      var hasUv = !!(parsed.groupHasUv && parsed.groupHasUv[matName] && gu &&
+                     gu.length === arr.length * 2);
+      if (hasUv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(gu), 2));
       geo.computeVertexNormals();
       var col = parseHexColor(mc[matName], model.c);
-      meshes.push(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-        color: col, side: THREE.DoubleSide })));
+      var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: col, side: THREE.DoubleSide }));
+      mesh.userData.mat = matName;
+      mesh.userData.hasUV = hasUv;
+      meshes.push(mesh);
     }
     if (!meshes.length) return null;
     var inner = new THREE.Group();
@@ -568,9 +598,21 @@
         pos[a * 3] = v[0]; pos[a * 3 + 1] = v[1]; pos[a * 3 + 2] = v[2];
       }
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      var gu2 = parsed.groupUv ? parsed.groupUv[matName] : null;
+      var hasUv2 = !!(parsed.groupHasUv && parsed.groupHasUv[matName] && gu2 &&
+                      gu2.length === arr.length * 2);
+      if (hasUv2) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(gu2), 2));
       geo.computeVertexNormals();
-      meshes.push(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-        color: parseHexColor(model.c, 0x8f8f8f), side: THREE.DoubleSide })));
+      // 外部素材：有 mc 时按材质名上色（庭院 v2 六件多 role），否则退回主色 c。
+      // 既有 60 条 ext 条目都没有 mc → 行为与旧版逐字节一致。
+      var emc = model.mc || {};
+      var ecol = emc[matName] != null ? parseHexColor(emc[matName], model.c)
+                                      : parseHexColor(model.c, 0x8f8f8f);
+      var emesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: ecol, side: THREE.DoubleSide }));
+      emesh.userData.mat = matName;
+      emesh.userData.hasUV = hasUv2;
+      meshes.push(emesh);
     }
     if (!meshes.length) return null;
     var inner = new THREE.Group();
@@ -593,6 +635,59 @@
     outer.add(inner);
     extCache[mid] = outer;
     return outer;
+  }
+
+  // ---------- v0.3.0 庭院照片贴图通道 ----------
+  // 协议：Dart postMessage {type:'itemTex', itemId, dataUrl}（也接受 modelId 兜底）。
+  // 只有带 UV 的材质（our OBJ 里照片 role 的顶面/球冠）吃贴图；其余材质保持
+  // mc 色块。查不到该件 → 什么都不做，绝不把整件刷成白色/黑色。
+  var itemTextures = {}; // itemId → THREE.Texture
+  var itemTexDbg = {};   // itemId → {state, meshes}
+  function applyTexToItem(itemId, tex) {
+    if (!tex) return 0;
+    var applied = 0;
+    root.children.forEach(function (o) {
+      if (!o.userData || o.userData.id !== itemId) return;
+      o.traverse(function (c) {
+        if (!c.isMesh || !c.material || !c.userData || !c.userData.hasUV) return;
+        // 材质按实例 clone：贴图不能污染 modelCache/extCache 里的共享 proto
+        c.material = c.material.clone();
+        c.material.map = tex;
+        c.material.color.setHex(0xffffff); // 照片原色，避免色块叠乘变暗
+        c.material.needsUpdate = true;
+        applied++;
+      });
+    });
+    return applied;
+  }
+  function setItemTex(itemId, dataUrl) {
+    if (!itemId || !dataUrl) return false;
+    if (typeof THREE.TextureLoader !== 'function') return false;
+    itemTexDbg[itemId] = { state: 'loading', meshes: 0 };
+    try {
+      new THREE.TextureLoader().load(dataUrl, function (tex) {
+        if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        itemTextures[itemId] = tex;
+        var n = applyTexToItem(itemId, tex);
+        itemTexDbg[itemId] = { state: 'loaded', meshes: n };
+        post({ type: 'itemTexLoaded', itemId: itemId, meshes: n });
+      }, undefined, function () {
+        itemTexDbg[itemId] = { state: 'error', meshes: 0 };
+        post({ type: 'itemTexFailed', itemId: itemId });
+      });
+    } catch (e) {
+      itemTexDbg[itemId] = { state: 'error', meshes: 0 };
+      return false;
+    }
+    return true;
+  }
+  function clearItemTex(itemId) {
+    delete itemTextures[itemId];
+    delete itemTexDbg[itemId];
+    // 重建当前场景，回到色块（重建成本与一次 setPlan 相同）
+    if (lastPlanStr) applyPlan(lastPlanStr);
+    return true;
   }
 
   // 洞口实模：把已按规格 w/d/h 归一化的 OBJ 组 fit 进洞口（宽/高），沿墙朝向摆放。
@@ -957,6 +1052,8 @@
           }
           mesh.userData = { id: i.id, kind: i.kind, model: modelMid };
           root.add(mesh);
+          // 已收到的照片贴图：重建场景时立即套回（不等 Dart 重发 itemTex）
+          if (itemTextures[i.id]) applyTexToItem(i.id, itemTextures[i.id]);
           return;
         }
       }
@@ -1127,6 +1224,7 @@
 
   function applyPlan(jsonStr) {
     clearRoot();
+    lastPlanStr = jsonStr;
     doorsDbg = []; windowsDbg = []; extOpeningsDbg = []; wallSlicesDbg = [];
     var plan = JSON.parse(jsonStr);
     lastPlan = plan;
@@ -1166,6 +1264,14 @@
     // v0.1.50：语言变化时 Dart 再发一条 → 覆盖层文案/名字贴图重建。
     setLang: setLang,
     lang: function () { return lang; },
+    // v0.3.0：庭院照片贴图。dataUrl 必须是 data:image/jpeg;base64,…（Dart 侧读文件拼）。
+    // 返回 false = 参数坏/Three 不支持；true 只代表已发起加载（异步，结果见 debugItemTex）。
+    setItemTex: setItemTex,
+    clearItemTex: clearItemTex,
+    debugItemTex: function (itemId) {
+      var o = itemId ? itemTexDbg[itemId] : itemTexDbg;
+      return JSON.parse(JSON.stringify(o || null));
+    },
     // 调试探针：返回门窗实体的世界坐标（自动化验证用，无 UI 影响）
     debugOpenings: function () {
       return {

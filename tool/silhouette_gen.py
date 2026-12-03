@@ -595,7 +595,7 @@ def write_dart(results):
     lines.append("// 'o' 外轮廓（CCW，可多条：多块碎件各一条）/ 'h' 孔洞（CW，与外形反向）/")
     lines.append("// 'l' 内部主分隔线 [u1,v1,u2,v2]。")
     lines.append("// 只含 floor 摆放类模型：models.js cat!=门 的 23 条 + model_items.dart")
-    lines.append("// place=floor 带 modelId 的 53 条（11 庭院 + 42 家具）；门窗不在此表。")
+    lines.append("// place=floor 带 modelId 的 59 条（17 庭院含 v0.3.0 六件 + 42 家具）；门窗不在此表。")
     lines.append("import 'silhouette.dart';")
     lines.append("")
     lines.append("// 数据形状 / 路径构建都在 silhouette.dart，这里顺带导出（调用方一个 import 够）")

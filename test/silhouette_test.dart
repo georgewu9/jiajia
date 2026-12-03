@@ -71,8 +71,8 @@ void main() {
   });
 
   group('生成数据完整性', () {
-    test('条目数 76：floor 摆放类，不含门窗', () {
-      expect(modelSilhouettes.length, 76);
+    test('条目数 82：floor 摆放类，不含门窗（v0.3.0 庭院 +6）', () {
+      expect(modelSilhouettes.length, 82);
       for (final k in modelSilhouettes.keys) {
         expect(k.startsWith('m_door'), isFalse, reason: '$k 是门，不该生成');
         expect(k.startsWith('m_window'), isFalse, reason: '$k 是窗，不该生成');

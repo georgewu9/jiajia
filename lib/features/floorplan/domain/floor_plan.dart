@@ -391,6 +391,9 @@ class FurnitureItem {
   // 与 elevation（米，楼梯楼层抬升）互斥由调用方保证：同一件只写 off 或只写 el；
   // 放置时取 ModelSpec.offFloorMm（null → 0）；2D 占地不受影响。
   int? offFloorMm;
+  // v0.3.0：庭院照片贴图文件名（`<文档目录>/courtyard_tex/<tex>`，仅
+  // 草坪/花境/树木 3 件有意义）。JSON 键 tex，有值才写；旧数据缺 → null。
+  String? tex;
 
   FurnitureItem({
     required this.id,
@@ -404,6 +407,7 @@ class FurnitureItem {
     this.elevation = 0,
     this.lib,
     this.offFloorMm,
+    this.tex,
   });
 
   /// 目录/素材默认占地（宽×深×高，米）。
@@ -436,6 +440,7 @@ class FurnitureItem {
     if (sizeH != null) 'sh': sizeH,
     if (elevation != 0) 'el': elevation,
     if (offFloorMm != null) 'off': offFloorMm,
+    if (tex != null && tex!.isNotEmpty) 'tex': tex,
   };
 }
 
@@ -602,6 +607,10 @@ class FloorPlan {
         offFloorMm: (i['off'] as num?)?.toInt(),
         // 旧 JSON 无 lib 字段 → null（宽容解析）
         lib: i['lib'] as String?,
+        // v0.3.0：照片贴图文件名（旧数据缺 → null；坏类型忽略）
+        tex: i['tex'] is String && (i['tex'] as String).trim().isNotEmpty
+            ? (i['tex'] as String)
+            : null,
       );
       p._seq = p.maxSeq(p._seq, i['id'] as String, 'i');
     }

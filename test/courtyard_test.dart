@@ -24,6 +24,13 @@ void main() {
     'm_courtyard_railing': ('栏杆', 4750, 330, 1810),
     'm_courtyard_sassafras': ('马桑树', 1770, 1520, 2070),
     'm_courtyard_tree': ('庭院树', 7500, 8000, 10000),
+    // v0.3.0 庭院 v2 参数化低模（models_ext.js，UV/照片贴图三件）
+    'm_garden_pool': ('水池', 3000, 2000, 300),
+    'm_garden_lawn': ('草坪', 3000, 2000, 60),
+    'm_garden_path': ('园路', 1200, 600, 30),
+    'm_garden_umbrella': ('遮阳伞', 2500, 2500, 2600),
+    'm_garden_flowerbed': ('花境', 2000, 800, 450),
+    'm_garden_tree': ('庭院树（照片）', 2000, 2000, 3500),
   };
 
   Future<(ProviderContainer, WidgetTester)> pumpEditorTall(
@@ -47,9 +54,9 @@ void main() {
   }
 
   group('庭院目录', () {
-    test('11 件存在、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
+    test('17 件存在（v0.3.0 +6）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
       final items = ModelItems.ofCategory('庭院');
-      expect(items.length, 11);
+      expect(items.length, 17);
       expect(items.map((m) => m.id).toSet(), specs.keys.toSet());
       for (final m in items) {
         final s = specs[m.id]!;
@@ -135,7 +142,7 @@ void main() {
   });
 
   group('庭院 UI', () {
-    testWidgets('模块一级有「庭院」入口 → 二级 11 件网格 + CC-BY 角标/署名', (tester) async {
+    testWidgets('模块一级有「庭院」入口 → 二级 17 件网格 + CC-BY 角标/署名', (tester) async {
       await pumpEditorTall(tester);
       await tester.tap(find.text('模块'));
       await tester.pump();
@@ -145,20 +152,32 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（11 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（17 件）'), findsOneWidget);
       // 网格首末件都在（GridView shrinkWrap 全量构建）
       expect(find.text('遮阳棚支架'), findsOneWidget);
       expect(find.text('庭院树'), findsOneWidget);
       expect(find.text('庭院喷泉'), findsOneWidget);
+      // v0.3.0 六件（参数化低模）也在同一网格
+      expect(find.text('水池'), findsOneWidget);
+      expect(find.text('庭院树（照片）'), findsOneWidget);
       // fountain 的 CC-BY 角标
       expect(find.text('CC-BY'), findsOneWidget);
       // 署名落在 sheet 底部（app 无关于/设置页）→ 滚到底可见
-      await tester.drag(find.byType(ListView).last, const Offset(0, -900));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.scrollUntilVisible(
+        find.textContaining('3D 素材署名'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       expect(find.textContaining('3D 素材署名'), findsOneWidget);
       expect(find.textContaining('pndrdm'), findsOneWidget);
-      // 返回一级
+      // 返回一级（先把表头滚回可视区：17 件后表头会滚出屏幕）
+      await tester.scrollUntilVisible(
+        find.text('← 模块'),
+        -300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('← 模块'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));

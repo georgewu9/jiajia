@@ -45,6 +45,9 @@ dependencies:
   flutter_lints: ^6.0.0
   webview_flutter_android: ^4.14.1
   file_picker: ^13.4.0
+  # v0.3.0 庭院照片：拍照/选图 + 纯 Dart 图像处理（EXIF 纠正/降采样/JPEG）
+  image_picker: ^1.2.4
+  image: ^4.3.0
 
 dev_dependencies:
   flutter_test:

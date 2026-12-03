@@ -10,6 +10,7 @@ import 'app/theme.dart';
 import 'diag/boot_log.dart' show bootLog;
 import 'features/floorplan/domain/floor_plan.dart';
 import 'features/floorplan/presentation/floorplan_editor.dart';
+import 'features/floorplan/state/courtyard_tex_store.dart';
 import 'features/floorplan/state/editor_doc.dart';
 import 'features/floorplan/state/plan_io.dart';
 import 'features/viewer3d/viewer3d_page.dart';
@@ -414,7 +415,10 @@ class LandingPageState extends ConsumerState<LandingPage> {
     final name = '${PlanStore.sanitizeName(e.name)}.json';
     try {
       final text = await File(e.path).readAsString();
-      final saved = await PlanIo.exportJson(fileName: name, json: text);
+      // v0.3.0：导出附上庭院照片附件（读 app 目录里的 tex，同 pack 口径）；
+      // 无贴图时输出与旧版一致（不加空键）。
+      final body = await PlanTexIo.encodeJsonText(text);
+      final saved = await PlanIo.exportJson(fileName: name, json: body);
       if (saved == null) return; // 用户取消：不提示
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -450,6 +454,8 @@ class LandingPageState extends ConsumerState<LandingPage> {
       picked = await PlanIo.pickJsonMeta();
       if (picked == null) return; // 用户取消
       stage = 'parse';
+      // v0.3.0：先把照片附件（texFiles）落盘，再解析户型 → 3D 首帧就能贴。
+      await PlanTexIo.adoptFromJsonText(picked.text);
       var repairedChars = 0;
       final plan = FloorPlan.fromJsonString(
         picked.text,

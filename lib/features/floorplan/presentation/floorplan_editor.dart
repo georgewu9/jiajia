@@ -3,13 +3,16 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../app/i18n.dart';
 import '../../../app/theme.dart';
 import '../../../diag/boot_log.dart' show bootLog;
+import '../domain/courtyard_models.dart';
 import '../domain/floor_plan.dart';
 import '../domain/furniture_tabs.dart';
 import '../domain/import_unit.dart';
@@ -20,6 +23,8 @@ import '../domain/model_silhouettes.dart';
 import '../domain/obj_decimate.dart';
 import '../domain/obj_parse.dart';
 import '../state/editor_doc.dart';
+import '../state/courtyard_photo.dart';
+import '../state/courtyard_tex_store.dart';
 import '../state/lib_models_store.dart';
 import '../state/model_transfer.dart';
 import '../state/model_transfer_io.dart';
@@ -1426,9 +1431,12 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
       {String? fileName, String? json}) async {
     final name = fileName ?? '${PlanStore.sanitizeName(plan.name)}.json';
     try {
+      // v0.3.0：导出时把本户型引用的庭院照片（texFiles，base64）一并塞进 JSON，
+      // 单文件自带贴图；无贴图时与旧格式逐字节等价（不加空键）。
+      final body = json ?? await PlanTexIo.encodePlan(plan);
       final saved = await PlanIo.exportJson(
         fileName: name,
-        json: json ?? plan.toJsonString(),
+        json: body,
       );
       if (saved == null) return; // 用户取消：不提示
       if (!context.mounted) return;
@@ -3434,6 +3442,77 @@ class _ItemDialogState extends ConsumerState<_ItemDialog> {
     if (context.mounted) Navigator.pop(context);
   }
 
+  // ---------------- v0.3.0：庭院照片贴图（树/花境/草坪） ----------------
+  bool _texBusy = false;
+
+  /// 该件是否支持照片（按 modelId 白名单：m_garden_tree/flowerbed/lawn）。
+  bool _isTexCapable(FurnitureItem? it) =>
+      it != null && CourtyardModels.isTexModel(it.modelId);
+
+  /// 照片链路错误文案（面板内不需要完整堆栈，取首行即可）。
+  static String _photoErr(Object e) {
+    final s = e.toString().replaceFirst('Exception: ', '');
+    final line = s.split('\n').first.trim();
+    return line.length > 120 ? line.substring(0, 120) : line;
+  }
+
+  Future<void> _pickCourtyardPhoto(ImageSource source) async {
+    if (_texBusy) return;
+    setState(() => _texBusy = true);
+    try {
+      XFile? picked;
+      try {
+        // 不传 maxWidth/quality：先拿原图，统一由 CourtyardPhoto 处理
+        // （EXIF 纠正 + ≤1024 长边 + q80），一处口径好测。
+        picked = await ImagePicker().pickImage(source: source);
+      } catch (e) {
+        _msg(t('courtyard_photo_failed', args: [_photoErr(e)]));
+        return;
+      }
+      if (picked == null) return; // 用户取消：静默保持现状
+      final raw = await picked.readAsBytes();
+      CourtyardPhotoResult out;
+      try {
+        // 原生解码（Skia，~80-150ms）在 UI isolate；缩放/旋转/JPEG 编码
+        // 交给 compute（12MP 不阻塞 UI）。纯 Dart 的 CourtyardPhoto.process
+        // 仍保留给测试/无引擎环境，两者尺寸/质量口径一致。
+        final native = await CourtyardPhoto.decodeNative(raw);
+        out = await compute(CourtyardPhoto.finish, native);
+      } catch (e) {
+        _msg(t('courtyard_photo_failed', args: [_photoErr(e)]));
+        return;
+      }
+      if (!out.withinBudget) {
+        // 预算兜底：正常不会走到（1024/q80 实测 150–300KB），超了就拒绝写盘
+        _msg(t('courtyard_photo_failed', args: ['${out.bytes.length} B']));
+        return;
+      }
+      final name = await CourtyardTexStore.save(out.bytes);
+      ref.read(editorDocProvider.notifier).mutate((p) {
+        final it = p.items[widget.itemId];
+        if (it != null) it.tex = name;
+      });
+      _msg(t('courtyard_photo_done',
+          args: ['${out.width}×${out.height}',
+                 '${(out.bytes.length / 1024).round()} KB']));
+      widget.onApplied?.call();
+    } finally {
+      if (mounted) setState(() => _texBusy = false);
+    }
+  }
+
+  Future<void> _removeCourtyardPhoto() async {
+    final it = ref.read(editorDocProvider).plan.items[widget.itemId];
+    final name = it?.tex;
+    ref.read(editorDocProvider.notifier).mutate((p) {
+      final x = p.items[widget.itemId];
+      if (x != null) x.tex = null;
+    });
+    if (name != null) await CourtyardTexStore.remove(name);
+    _msg(t('courtyard_photo_removed'));
+    widget.onApplied?.call();
+  }
+
   /// 离地高度说明小字，按 kind 分支（梁/地台/实模）。
   static String _liftHintOf(FurnitureKind k) {
     switch (k) {
@@ -3506,6 +3585,111 @@ class _ItemDialogState extends ConsumerState<_ItemDialog> {
                   Expanded(child: _mmField(t('field_high'), _hC)),
                 ],
               ),
+              // v0.3.0：庭院照片贴图（仅 m_garden_tree / flowerbed / lawn）。
+              // UI 全在物品面板内，不碰顶栏（P1 顶栏 360 宽溢出教训）。
+              if (_isTexCapable(item)) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                  decoration: BoxDecoration(
+                    color: JiajiaColors.raised,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: JiajiaColors.line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.add_a_photo_outlined,
+                              size: 16, color: JiajiaColors.accent),
+                          const SizedBox(width: 6),
+                          Text(
+                            t('courtyard_photo_title'),
+                            style: const TextStyle(
+                                color: JiajiaColors.text1,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          if (item.tex != null)
+                            Text(
+                              t('courtyard_photo_attached'),
+                              style: const TextStyle(
+                                  color: JiajiaColors.accent, fontSize: 11),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        t('courtyard_photo_hint'),
+                        style: const TextStyle(
+                            color: JiajiaColors.text3, fontSize: 11),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('courtyard_photo_camera'),
+                              onPressed: _texBusy
+                                  ? null
+                                  : () => _pickCourtyardPhoto(ImageSource.camera),
+                              icon: const Icon(Icons.photo_camera_outlined,
+                                  size: 16, color: JiajiaColors.accent),
+                              label: Text(t('courtyard_photo_camera'),
+                                  style: const TextStyle(fontSize: 12)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('courtyard_photo_gallery'),
+                              onPressed: _texBusy
+                                  ? null
+                                  : () => _pickCourtyardPhoto(ImageSource.gallery),
+                              icon: const Icon(Icons.photo_library_outlined,
+                                  size: 16, color: JiajiaColors.accent),
+                              label: Text(t('courtyard_photo_gallery'),
+                                  style: const TextStyle(fontSize: 12)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (item.tex != null) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.tex!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: JiajiaColors.text3, fontSize: 10),
+                              ),
+                            ),
+                            TextButton(
+                              key: const ValueKey('courtyard_photo_remove'),
+                              onPressed: _texBusy ? null : _removeCourtyardPhoto,
+                              child: Text(t('courtyard_photo_remove'),
+                                  style: const TextStyle(
+                                      color: JiajiaColors.text2, fontSize: 12)),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_texBusy)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(t('courtyard_photo_busy'),
+                              style: const TextStyle(
+                                  color: JiajiaColors.text2, fontSize: 11)),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               // v0.1.24：楼梯整体底部离地高度（二楼/错层用）
               if (isStair) ...[
                 const SizedBox(height: 8),
