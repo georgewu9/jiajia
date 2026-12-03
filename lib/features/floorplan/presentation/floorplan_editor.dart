@@ -12,8 +12,6 @@ import '../../../app/theme.dart';
 import '../../../diag/boot_log.dart' show bootLog;
 import '../domain/floor_plan.dart';
 import '../domain/furniture_tabs.dart';
-import '../domain/garden_data.dart';
-import '../domain/garden_presets.dart';
 import '../domain/import_unit.dart';
 import '../domain/model_assets.dart';
 import '../domain/model_items.dart';
@@ -26,7 +24,6 @@ import '../state/lib_models_store.dart';
 import '../state/model_transfer.dart';
 import '../state/model_transfer_io.dart';
 import '../state/plan_io.dart';
-import 'garden_editor_page.dart';
 import 'model_tile.dart';
 import 'plan_palette.dart';
 import '../../viewer3d/viewer3d_page.dart';
@@ -188,15 +185,8 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
     final plan = doc.plan;
     return Scaffold(
       appBar: AppBar(
-        // 长计划名（用户自定义 / 打开历史户型）在 360 宽下曾把顶栏挤爆 → RenderFlex
-        // overflow。这里钉死「单行 + 省略号」：AppBar 的 title 槽位是 loose 约束的
-        // _AppBarTitleBox（Flutter 3.47 起），不能塞 Flexible（ParentDataWidget 断言），
-        // 所以用 Text 自身的 maxLines/overflow —— 任意长度的名字都只会被截断。
         title: Text(
           plan.name,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w600,
@@ -315,8 +305,6 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
                       rooms: _roomsOf(plan),
                       showAreas: _showAreas,
                       libs: _libById,
-                      garden: plan.garden,
-                      gardenItems: plan.gardenItems.values.toList(),
                     ),
                     child: const SizedBox.expand(),
                   ),
@@ -487,18 +475,6 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
                       Icons.category,
                       _tool == EditorTool.furniture && !_roomSheetOpen,
                       _openModuleSheet,
-                    ),
-                    // v0.2.0：庭院入口（独立页面：区域/地面/折线步道/物品）。
-                    // 放底栏而不是顶栏：顶栏在 360 宽 EN 下已满（再加图标会溢出）。
-                    _toolChip(
-                      t('garden_entry'),
-                      Icons.park,
-                      false,
-                      () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const GardenEditorPage()),
-                      ),
                     ),
                     const SizedBox(width: 8),
                     GestureDetector(
@@ -3680,11 +3656,6 @@ class _PlanPainter extends CustomPainter {
   /// 该 lib 物品回落 RRect（不崩）。painter 自己不查文件、不做 IO。
   final Map<String, LibModel> libs;
 
-  /// v0.2.0 庭院：区域 + 步道 + 物品剪影，画在墙线**之下**（庭院是背景层）。
-  /// 只读 plan 里的引用，不额外查询；无庭院时整段跳过（旧户型零变化）。
-  final Garden? garden;
-  final List<GardenItem> gardenItems;
-
   _PlanPainter({
     required this.plan,
     required this.cam,
@@ -3693,15 +3664,12 @@ class _PlanPainter extends CustomPainter {
     this.rooms = const [],
     this.showAreas = true,
     this.libs = const {},
-    this.garden,
-    this.gardenItems = const [],
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawColor(PlanPalette.bg, BlendMode.src);
     _paintGrid(canvas, size);
-    if (garden != null) _paintGarden(canvas);
     if (rooms.isNotEmpty && showAreas) _paintRooms(canvas);
     _paintWalls(canvas);
     _paintItems(canvas);
@@ -3802,100 +3770,6 @@ class _PlanPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         )..layout();
         tp.paint(canvas, Offset(2, py + 2));
-      }
-    }
-  }
-
-  /// 庭院层（v0.2.0 P1）：地面色块 → 步道 → 物品剪影。
-  /// 尺寸全 mm，转屏用 `mm/1000` 走米制相机（与墙线同一套坐标）。
-  void _paintGarden(Canvas canvas) {
-    final g = garden!;
-    final rect = Rect.fromPoints(
-      cam.toScreen(Vec2(g.area.xMm / 1000, g.area.yMm / 1000)),
-      cam.toScreen(Vec2(g.area.rightMm / 1000, g.area.bottomMm / 1000)),
-    );
-    canvas.drawRect(rect, Paint()..color = Color(gardenGroundFill(g.ground)));
-    // 草坪浅条纹（与庭院页同款暗示，不引图片）
-    if (g.ground == GardenGround.lawn) {
-      final stripe = Paint()
-        ..color = Color(gardenGroundEdge(g.ground)).withValues(alpha: 0.16)
-        ..strokeWidth = 1;
-      for (var x = g.area.xMm + 400; x < g.area.rightMm; x += 800) {
-        canvas.drawLine(
-          cam.toScreen(Vec2(x / 1000, g.area.yMm / 1000)),
-          cam.toScreen(Vec2(x / 1000, g.area.bottomMm / 1000)),
-          stripe,
-        );
-      }
-    }
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = Color(gardenGroundEdge(g.ground))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-
-    // 步道：折线 + 宽度（mm → m → px）
-    for (final path in g.paths) {
-      if (path.pts.length < 2) continue;
-      final p = Path()
-        ..moveTo(
-          cam.toScreen(Vec2(path.pts.first.xMm / 1000, path.pts.first.yMm / 1000))
-              .dx,
-          cam.toScreen(Vec2(path.pts.first.xMm / 1000, path.pts.first.yMm / 1000))
-              .dy,
-        );
-      for (final pt in path.pts.skip(1)) {
-        final s = cam.toScreen(Vec2(pt.xMm / 1000, pt.yMm / 1000));
-        p.lineTo(s.dx, s.dy);
-      }
-      canvas.drawPath(
-        p,
-        Paint()
-          ..color = Color(kGardenPathFill)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(2, path.widthMm / 1000 * cam.ppm)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-      canvas.drawPath(
-        p,
-        Paint()
-          ..color = Color(kGardenPathEdge)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1,
-      );
-    }
-
-    // 物品剪影：草坪=色块 / 绿篱=粗线块 / 树=圆 / 花境=矩形
-    for (final it in gardenItems) {
-      final c = cam.toScreen(Vec2(it.xMm / 1000, it.yMm / 1000));
-      final lpx = math.max(2.0, it.lMm / 1000 * cam.ppm);
-      final wpx = math.max(2.0, it.wMm / 1000 * cam.ppm);
-      final col = Color(it.matColor ?? gardenFallbackColor(it.type));
-      if (it.type == GardenItemType.tree) {
-        final r = math.max(lpx, wpx) / 2;
-        canvas.drawCircle(c, r, Paint()..color = col.withValues(alpha: 0.85));
-        canvas.drawCircle(
-          c,
-          r,
-          Paint()
-            ..color = PlanPalette.sel.withValues(alpha: 0.5)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1,
-        );
-      } else {
-        final r = Rect.fromCenter(center: c, width: lpx, height: wpx);
-        final alpha = it.type == GardenItemType.lawn ? 0.40 : 0.78;
-        canvas.drawRect(r, Paint()..color = col.withValues(alpha: alpha));
-        canvas.drawRect(
-          r,
-          Paint()
-            ..color = PlanPalette.sel.withValues(alpha: 0.45)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1,
-        );
       }
     }
   }

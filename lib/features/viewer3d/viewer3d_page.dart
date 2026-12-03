@@ -8,7 +8,6 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../../app/i18n.dart';
 import '../../../app/theme.dart';
 import '../../../diag/boot_log.dart' show bootLog;
-import '../floorplan/domain/garden_mesh_builder.dart';
 import '../floorplan/state/editor_doc.dart';
 import '../floorplan/state/lib_models_store.dart';
 
@@ -80,11 +79,6 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
   String _mode = 'orbit';
   String _status = t('loading_3d');
 
-  /// v0.2.0 P3：3D 侧选中的庭院件（JS postMessage gardenSelected/Deselected 同步）。
-  /// 删除入口放在本页浮层（不进顶栏 —— 360 宽 EN 下顶栏已满，见 appbar_title_test）。
-  String? _selGardenId;
-  String? _selGardenType;
-
   void _onJsMessage(JavaScriptMessage msg) {
     Map<String, dynamic> j;
     try {
@@ -101,55 +95,10 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
         _pushLang(); // v0.1.50：初始化先把 3D 覆盖层语言带上
         _pushPlan();
       case 'planLoaded':
-        // v0.2.0：viewer.js 新版本会带上庭院件数（旧 JS 无此键 → 原状态文案不变）。
-        final gardenN = j['garden'];
-        setState(() {
-          _status = gardenN is num && gardenN > 0
-              ? t('loaded_summary_garden',
-                  args: [j['walls'], j['items'], gardenN])
-              : t('loaded_summary', args: [j['walls'], j['items']]);
-        });
+        setState(() => _status = t('loaded_summary', args: [j['walls'], j['items']]));
       case 'mode':
         // JS 侧确认视角切换
         break;
-      // v0.2.0 P3：庭院物品点选 / 拖动回写
-      case 'gardenSelected':
-        final id = j['id'];
-        if (id is String && id.isNotEmpty) {
-          setState(() {
-            _selGardenId = id;
-            _selGardenType =
-                j['itemType'] is String ? j['itemType'] as String : null;
-          });
-        }
-      case 'gardenDeselected':
-        setState(() {
-          _selGardenId = null;
-          _selGardenType = null;
-        });
-      case 'gardenMoved':
-        // JS 已按占地 AABB 夹过一次；Dart 再夹一次（数据侧最后一道）后写回文档。
-        final gid = j['id'];
-        final gx = j['x'], gy = j['y'];
-        if (gid is String && gx is num && gy is num) {
-          var ok = false;
-          ref.read(editorDocProvider.notifier).mutate((p) {
-            ok = p.moveGardenItemInArea(gid, gx.toDouble(), gy.toDouble());
-          });
-          bootLog.line('garden-3d-move: $gid -> ${gx.round()},${gy.round()} '
-              'ok=$ok');
-          _pushPlan(); // 把 Dart 侧夹后的最终坐标回推 3D
-        }
-      // 预留：JS 侧若直接发删除（当前删除入口在 Dart 浮层，不发这条）
-      case 'gardenDelete':
-        final did = j['id'];
-        if (did is String && did.isNotEmpty) {
-          ref
-              .read(editorDocProvider.notifier)
-              .mutate((p) => p.gardenItems.remove(did));
-          bootLog.line('garden-3d-delete(js): $did');
-          _pushPlan();
-        }
       default:
         break;
     }
@@ -160,9 +109,6 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
     if (c == null || !_jsReady) return;
     final plan = ref.read(editorDocProvider).plan;
     final data = plan.toJson();
-    // P2：庭院参数化低模（JJ_MODELS 形状条目，按 type|variant|尺寸 去重）。
-    // 只含实际用到的组合；空庭院 = 空 map，viewer.js 回退 P1 占位图元。
-    data['gardenMeshes'] = gardenMeshPayload(plan.gardenItems.values);
     // 模型库：只下发本户型 items 引用到的条（OBJ 文本可达 MB 级，不能全量塞）。
     // 读库失败/库缺失 → 空数组，viewer.js 对 kind=lib 回退占位盒 + 名字。
     try {
@@ -275,91 +221,9 @@ class _Viewer3dPageState extends ConsumerState<Viewer3dPage> {
               ),
             ),
           ),
-          // v0.2.0 P3：3D 选中庭院件 → 删除入口（浮层，不进顶栏）
-          if (_selGardenId != null &&
-              plan.gardenItems.containsKey(_selGardenId))
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: compact ? 46 : 56,
-              child: _gardenSelBar(compact: compact),
-            ),
         ],
       ),
     );
-  }
-
-  /// 选中庭院件的浮层：类型名 + 删除（删除后 3D 场景随 plan 重推重建）。
-  Widget _gardenSelBar({bool compact = false}) {
-    return Material(
-      color: JiajiaColors.surface,
-      elevation: 3,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 2 : 4),
-        child: Row(
-          children: [
-            const Icon(Icons.touch_app_outlined,
-                size: 16, color: JiajiaColors.accent),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                _gardenTypeLabel(_selGardenType),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: compact ? 11 : 12, color: JiajiaColors.text1),
-              ),
-            ),
-            TextButton.icon(
-              key: const ValueKey('garden_3d_delete'),
-              onPressed: _deleteSelectedGarden,
-              icon: const Icon(Icons.delete_outline,
-                  size: 16, color: JiajiaColors.err),
-              label: Text(
-                t('garden_delete_item'),
-                style: const TextStyle(fontSize: 12, color: JiajiaColors.err),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 类型名走词表（未知类型回退原字符串，不崩）。
-  String _gardenTypeLabel(String? type) => switch (type) {
-        'lawn' => t('garden_item_lawn'),
-        'hedge' => t('garden_item_hedge'),
-        'tree' => t('garden_item_tree'),
-        'flowerBed' => t('garden_item_flower_bed'),
-        'water' => t('garden_item_water'),
-        'pavilion' => t('garden_item_pavilion'),
-        'fireplace' => t('garden_item_fireplace'),
-        _ => type ?? t('garden_tool_item'),
-      };
-
-  /// 删除选中庭院件：改同一份 editorDoc（撤销栈可回退），再推 3D。
-  void _deleteSelectedGarden() {
-    final id = _selGardenId;
-    if (id == null) return;
-    ref.read(editorDocProvider.notifier).mutate((p) => p.gardenItems.remove(id));
-    setState(() {
-      _selGardenId = null;
-      _selGardenType = null;
-    });
-    bootLog.line('garden-3d-delete: $id');
-    _pushPlan();
-  }
-
-  /// 测试注入口：widget 测试环境没有 WebView 平台实现 → JS 通道不存在，
-  /// 直接复现「JS 发来 gardenSelected」后的 UI 状态（真实通道逻辑见 _onJsMessage）。
-  @visibleForTesting
-  void debugSelectGarden(String? id, {String? type}) {
-    setState(() {
-      _selGardenId = id;
-      _selGardenType = type;
-    });
   }
 
   Widget _modeChip(String label, String m, {bool compact = false}) {
