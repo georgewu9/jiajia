@@ -1,4 +1,4 @@
-/// 庭院 v2 · 9 件参数化低模（**纯 Dart**，不 import Flutter）。
+/// 庭院 v2 · 11 件参数化低模（**纯 Dart**，不 import Flutter）。
 ///
 /// 几何思路沿用 v0.2.0-P2 的 garden_mesh_builder（盒/柱/球累加器 + role 分组），
 /// 但输出改成**静态** `JJ_EXT_MODELS` 条目：尺寸由条目 w/d/h 声明，viewer 的
@@ -9,8 +9,12 @@
 ///     非贴图面不写 vt，viewer 侧缺 uv 的材质自然回退色块。
 ///   · 新增水池 / 园路 / 遮阳伞三件纯色低模（不做贴图）。
 ///
+/// v0.2.3 增两件欧式水景（水墙喷泉 / 罗马弧形石盆）：多个 role 同时带 UV
+/// （water / wall / basin / pockmark），viewer 的 setItemTex 会刷到**所有**
+/// hasUV 材质上；`texRoles` 只记录主 role（UI 判定 + texRoleOf）。
+///
 /// 单位：条目 w/d/h 为**米**（同 JJ_MODELS）；OBJ 顶点也是米。
-/// 贴图 role：草坪 `slab` / 花境 `bed` / 树木 `crown`。
+/// 贴图 role：草坪 `slab` / 花境 `bed` / 树木 `crown` / 水景 `water`。
 /// 其余 role 只吃 mc 色块。
 library;
 
@@ -33,7 +37,11 @@ class CourtyardModels {
   static const String multiBall = 'm_courtyard_multiball';
   static const String maple = 'm_courtyard_maple';
 
-  /// 九件（顺序 = 菜单顺序；v0.2.2 +3 件接在六件之后）。
+  // v0.2.3：两件欧式水景（水墙喷泉 / 罗马弧形石盆）。多 role 全 UV 进拍照贴图集。
+  static const String fountainWall = 'm_courtyard_fountainwall';
+  static const String romanBasin = 'm_courtyard_romanbasin';
+
+  /// 十一件（顺序 = 菜单顺序；v0.2.2 +3 件接在六件之后，v0.2.3 +2 件接在末尾）。
   static const List<String> all = [
     pool,
     lawn,
@@ -44,9 +52,12 @@ class CourtyardModels {
     shrubBall,
     multiBall,
     maple,
+    fountainWall,
+    romanBasin,
   ];
 
-  /// 支持照片贴图的件 → 贴图 role（viewer 侧按 uv 自动命中，Dart 侧只做 UI 判定）。
+  /// 支持照片贴图的件 → 主贴图 role（viewer 侧按 uv 自动命中**所有** UV 材质，
+  /// Dart 侧只做 UI 判定；水景件的 wall/basin/pockmark 等 role 也带 UV）。
   static const Map<String, String> texRoles = {
     lawn: 'slab',
     flowerBed: 'bed',
@@ -54,6 +65,8 @@ class CourtyardModels {
     shrubBall: 'crown',
     multiBall: 'crown',
     maple: 'crown',
+    fountainWall: 'water',
+    romanBasin: 'water',
   };
 
   static bool isTexModel(String? modelId) =>
@@ -123,7 +136,12 @@ class _Geo {
   }
 
   /// 竖直圆柱/圆锥（y 从 y0 到 y1）。uv=true 时侧面带环形 UV。
-  void cylinderY({
+  ///
+  /// [startAngle]/[sweep]（弧度，绕 +y 轴）是 v0.2.3 新增的弧形扫掠窗口：
+  /// 默认 `0 / 2π` 走**整圈**老代码路径，顶点顺序与坐标逐字节不变；
+  /// `sweep < 2π` 时首尾不闭合（环上 seg+1 个点），端盖退化为扇形。
+  /// 返回 `(底环, 顶环)` 顶点下标，调用方可复用环点拼盆沿/环带；旧调用可忽略。
+  (List<int>, List<int>) cylinderY({
     required double cx,
     required double cz,
     required double y0,
@@ -135,11 +153,15 @@ class _Geo {
     bool capBottom = true,
     bool capTop = true,
     bool uv = false,
+    double startAngle = 0.0,
+    double sweep = 2 * math.pi,
   }) {
+    final full = sweep >= 2 * math.pi - 1e-9;
+    final n = full ? seg : seg + 1;
     final bottom = <int>[];
     final top = <int>[];
-    for (var i = 0; i < seg; i++) {
-      final a = 2 * math.pi * i / seg;
+    for (var i = 0; i < n; i++) {
+      final a = full ? 2 * math.pi * i / seg : startAngle + sweep * i / seg;
       final u = i / seg;
       bottom.add(_vert(cx + r0 * math.cos(a), y0, cz + r0 * math.sin(a),
           uv ? u : null, uv ? 0.0 : null));
@@ -151,23 +173,187 @@ class _Geo {
     if (r1 <= 1e-6) {
       final apex = _vert(cx, y1, cz, uv ? 0.5 : null, uv ? 0.98 : null);
       for (var i = 0; i < seg; i++) {
-        final j = (i + 1) % seg;
+        final j = full ? (i + 1) % seg : i + 1;
         tri(bottom[i], bottom[j], apex, role);
       }
     } else {
       for (var i = 0; i < seg; i++) {
-        final j = (i + 1) % seg;
+        final j = full ? (i + 1) % seg : i + 1;
         quad(bottom[i], bottom[j], top[j], top[i], role);
       }
     }
     if (capBottom && r0 > 1e-6) {
       final c = _vert(cx, y0, cz);
       for (var i = 0; i < seg; i++) {
-        tri(bottom[(i + 1) % seg], bottom[i], c, role);
+        final j = full ? (i + 1) % seg : i + 1;
+        tri(bottom[j], bottom[i], c, role);
       }
     }
     if (capTop && r1 > 1e-6) {
       final c = _vert(cx, y1, cz);
+      for (var i = 0; i < seg; i++) {
+        final j = full ? (i + 1) % seg : i + 1;
+        tri(top[i], top[j], c, role);
+      }
+    }
+    return (bottom, top);
+  }
+
+  /// 水平扇形水面（法线 +y）。圆心 ([cx],[cz])、半径 [r]，角度窗口
+  /// [startAngle]..[startAngle]+[sweep]（x=r·cos、z=r·sin）。
+  /// 顶点 = 弧上 seg+1 点 + 圆心；UV 为平面映射（u/v 覆盖 2r 外接方框）。
+  void planeYArc({
+    required double cx,
+    required double cz,
+    required double y,
+    required double r,
+    required double startAngle,
+    required double sweep,
+    required int seg,
+    required String role,
+    bool uv = true,
+  }) {
+    final c0 = _vert(cx, y, cz, uv ? 0.5 : null, uv ? 0.5 : null);
+    final rim = <int>[];
+    for (var i = 0; i <= seg; i++) {
+      final a = startAngle + sweep * i / seg;
+      final x = cx + r * math.cos(a);
+      final z = cz + r * math.sin(a);
+      rim.add(_vert(x, y, z, uv ? 0.5 + (x - cx) / (2 * r) : null,
+          uv ? 0.5 + (z - cz) / (2 * r) : null));
+    }
+    for (var i = 0; i < seg; i++) {
+      tri(c0, rim[i + 1], rim[i], role); // 俯视逆时针 → +y 法线
+    }
+  }
+
+  /// 半球穹顶（开口朝下，落底环半径 [r]）。[scaleZ] 把半球底压成椭圆，
+  /// 用于贴在窄墙厚上（墙 300 厚时 dome 的 z 半径只能 150）。
+  void domeY({
+    required double cx,
+    required double baseY,
+    required double cz,
+    required double r,
+    required int lat,
+    required int lon,
+    required String role,
+    double scaleY = 1.0,
+    double scaleZ = 1.0,
+    bool uv = false,
+  }) {
+    final rings = <List<int>>[];
+    for (var i = 0; i <= lat; i++) {
+      final phi = (math.pi / 2) * i / lat;
+      final ring = <int>[];
+      for (var j = 0; j <= lon; j++) {
+        final theta = 2 * math.pi * j / lon;
+        ring.add(_vert(
+          cx + r * math.sin(phi) * math.cos(theta),
+          baseY + r * math.cos(phi) * scaleY,
+          cz + r * math.sin(phi) * math.sin(theta) * scaleZ,
+          uv ? j / lon : null,
+          uv ? i / lat : null,
+        ));
+      }
+      rings.add(ring);
+    }
+    for (var i = 0; i < lat; i++) {
+      for (var j = 0; j < lon; j++) {
+        final a = rings[i][j], b = rings[i][j + 1];
+        final c = rings[i + 1][j + 1], d = rings[i + 1][j];
+        if (i == 0) {
+          tri(a, c, d, role);
+        } else {
+          quad(a, b, c, d, role);
+        }
+      }
+    }
+  }
+
+  /// 轴对齐盒（同 [box]），但六个面各自带 0..1 UV（每面铺一张照片）。
+  /// 顶点 24：盒角点被三个面共用，无法同时满足三面 UV，故每面 4 个独立顶点。
+  /// 照片贴图管线要求 role 内**所有**面都有 vt（viewer 的 groupHasUv 是全组与），
+  /// 所以石墙/盆壁这类要贴图的实心件走这个而不能走 [box]。
+  void boxUv(double cx, double cy, double cz, double sx, double sy, double sz,
+      String role) {
+    final x0 = cx - sx / 2, x1 = cx + sx / 2;
+    final y0 = cy - sy / 2, y1 = cy + sy / 2;
+    final z0 = cz - sz / 2, z1 = cz + sz / 2;
+    void face(double ax, double ay, double az, double bx, double by, double bz,
+        double cx2, double cy2, double cz2, double dx, double dy, double dz) {
+      final p0 = _vert(ax, ay, az, 0.0, 0.0);
+      final p1 = _vert(bx, by, bz, 1.0, 0.0);
+      final p2 = _vert(cx2, cy2, cz2, 1.0, 1.0);
+      final p3 = _vert(dx, dy, dz, 0.0, 1.0);
+      quad(p0, p1, p2, p3, role);
+    }
+
+    face(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1); // 顶
+    face(x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0); // 底
+    face(x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0); // -z
+    face(x1, y0, z1, x0, y0, z1, x0, y1, z1, x1, y1, z1); // +z
+    face(x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0); // +x
+    face(x0, y0, z1, x0, y0, z0, x0, y1, z0, x0, y1, z1); // -x
+  }
+
+  /// 斜置圆柱（基部 [x0],[y0],[z0] → 顶端 [x1],[y1],[z1]）。
+  ///
+  /// 底环**水平**（y 恒为 y0，绕基部竖轴），顶环垂直于轴线 → 斜杆落地的
+  /// 最低点精确等于 y0（bbox 高度不因倾角多出 r·sinθ 的零头）。
+  /// 顶点数 = seg×2 + 端盖圆心。
+  void cylinderAxis({
+    required double x0,
+    required double y0,
+    required double z0,
+    required double x1,
+    required double y1,
+    required double z1,
+    required double r0,
+    required double r1,
+    required int seg,
+    required String role,
+    bool capBottom = true,
+    bool capTop = true,
+  }) {
+    final dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    final len = math.sqrt(dx * dx + dy * dy + dz * dz);
+    final ax = dx / len, ay = dy / len, az = dz / len;
+    // 正交基：轴线几乎平行 z 时换 x 轴做参考，避免叉积退化为零向量
+    final rz = az.abs() > 0.9 ? 0.0 : 1.0;
+    final rx = az.abs() > 0.9 ? 1.0 : 0.0;
+    // e1 = normalize(axis × ref)，ref = (rx, 0, rz)
+    var e1x = ay * rz;
+    var e1y = az * rx - ax * rz;
+    var e1z = -ay * rx;
+    final n1 = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z);
+    e1x /= n1;
+    e1y /= n1;
+    e1z /= n1;
+    final e2x = ay * e1z - az * e1y;
+    final e2y = az * e1x - ax * e1z;
+    final e2z = ax * e1y - ay * e1x;
+    final bottom = <int>[];
+    final top = <int>[];
+    for (var i = 0; i < seg; i++) {
+      final a = 2 * math.pi * i / seg;
+      final ca = math.cos(a), sa = math.sin(a);
+      bottom.add(_vert(x0 + r0 * ca, y0, z0 + r0 * sa));
+      top.add(_vert(x1 + r1 * (ca * e1x + sa * e2x),
+          y1 + r1 * (ca * e1y + sa * e2y),
+          z1 + r1 * (ca * e1z + sa * e2z)));
+    }
+    for (var i = 0; i < seg; i++) {
+      final j = (i + 1) % seg;
+      quad(bottom[i], bottom[j], top[j], top[i], role);
+    }
+    if (capBottom && r0 > 1e-6) {
+      final c = _vert(x0, y0, z0);
+      for (var i = 0; i < seg; i++) {
+        tri(bottom[(i + 1) % seg], bottom[i], c, role);
+      }
+    }
+    if (capTop && r1 > 1e-6) {
+      final c = _vert(x1, y1, z1);
       for (var i = 0; i < seg; i++) {
         tri(top[i], top[(i + 1) % seg], c, role);
       }
@@ -342,8 +528,10 @@ const Map<String, (int, int, int)> courtyardDefaultMm = {
   CourtyardModels.flowerBed: (2000, 800, 450),
   CourtyardModels.tree: (2000, 2000, 3500),
   CourtyardModels.shrubBall: (800, 800, 1000),
-  CourtyardModels.multiBall: (1200, 1200, 1800),
+  CourtyardModels.multiBall: (1000, 1000, 2600),
   CourtyardModels.maple: (2000, 2000, 4500),
+  CourtyardModels.fountainWall: (5000, 1200, 3200),
+  CourtyardModels.romanBasin: (4000, 2000, 1400),
 };
 
 const Map<String, String> courtyardNameZh = {
@@ -356,6 +544,8 @@ const Map<String, String> courtyardNameZh = {
   CourtyardModels.shrubBall: '灌木球',
   CourtyardModels.multiBall: '多球造型',
   CourtyardModels.maple: '枫树',
+  CourtyardModels.fountainWall: '水墙喷泉',
+  CourtyardModels.romanBasin: '罗马石盆',
 };
 
 const Map<String, String> courtyardNameEn = {
@@ -368,6 +558,8 @@ const Map<String, String> courtyardNameEn = {
   CourtyardModels.shrubBall: 'Garden shrub ball',
   CourtyardModels.multiBall: 'Garden multi-ball tree',
   CourtyardModels.maple: 'Garden maple',
+  CourtyardModels.fountainWall: 'Water Wall Fountain',
+  CourtyardModels.romanBasin: 'Roman Stone Basin',
 };
 
 /// 生成一件（默认尺寸，米制）。
@@ -404,6 +596,12 @@ CourtyardModel buildCourtyardModel(String id) {
     case CourtyardModels.maple:
       _buildMaple(geo, l, w, h, colors);
       uvRoles.add('crown');
+    case CourtyardModels.fountainWall:
+      _buildFountainWall(geo, l, w, h, colors);
+      uvRoles.addAll(['wall', 'basin', 'water']);
+    case CourtyardModels.romanBasin:
+      _buildRomanBasin(geo, l, w, h, colors);
+      uvRoles.addAll(['wall', 'basin', 'pockmark', 'water']);
     default:
       throw ArgumentError('未知庭院模型: $id');
   }
@@ -427,7 +625,7 @@ CourtyardModel buildCourtyardModel(String id) {
   );
 }
 
-/// 全部九件。
+/// 全部十一件。
 List<CourtyardModel> buildAllCourtyardModels() =>
     [for (final id in CourtyardModels.all) buildCourtyardModel(id)];
 
@@ -618,37 +816,51 @@ void _buildShrubBall(
   c['trunk'] = _hex(0xFF6B4F36);
 }
 
-/// 多球造型（云片/多头式）：主干 + 5 个高低错落小球，球全部 UV。
+/// 多球造型（参考照片：细杆从基部斜立 + 4~5 个球形叶冠主要纵向错落）。
 ///
-/// 布局（相对量，任何尺寸都成立）：x/z 取 ±声明半宽为极值，由对角两球顶到；
-/// 顶球中心 = h − (球径×竖向压缩)，保证冠顶 = 声明高度；底 = 主干落地。
+/// 2026-12 改版（v0.2.3 待定）：默认 1000×1000×2600（瘦高），五球 + 三杆：
+///   · 四个球分别压住 ±x / ±z 的水平极值（俯视外包 = 1000×1000，轮廓近圆），
+///     第五球为顶点球，顶面严格落 h；
+///   · 球心高度 0.367h / 0.550h / 0.631h / 0.723h / (h−r)：低球在前下、
+///     两球在 0.55~0.65h、最高球顶点，整体纵错落；
+///   · 球径 550/490/490/470/540mm 错落（大 2 + 小 3）；
+///   · 三根细杆（基部同一点，倾角 2°/8°/8°，60mm→36mm 收梢）；每球要么被
+///     某根杆实体穿入，要么与已生根的相邻球实体重叠 → 无悬浮件；
+///   · 全部球冠 UV（拍照贴图 role 不变），杆为纯色 trunk。
 void _buildMultiBall(
     _Geo g, double l, double w, double h, Map<String, String> c) {
-  final trunkH = h * 0.52;
-  final trunkR = math.max(0.02, math.min(l, w) * 0.06);
-  g.cylinderY(
-    cx: 0, cz: 0, y0: 0, y1: trunkH,
-    r0: trunkR * 1.25, r1: trunkR * 0.8,
-    seg: 8, role: 'trunk', capBottom: true, capTop: true,
-  );
   final half = math.min(l, w) / 2;
-  // (x 系数, 高度系数, z 系数, 半径系数, 竖向压缩)；x/z/半径 = ×half，高度 = ×h
-  final balls = <(double, double, double, double, double)>[
-    (0.50, 0.6389, 0.20, 0.50, 1.00), // y=1.15m
-    (-0.50, 0.6000, -0.1667, 0.50, 1.00), // y=1.08m
-    (0.10, 0.7222, 0.4333, 0.5667, 0.90), // y=1.30m
-    (-0.1333, 0.6778, -0.60, 0.40, 0.85), // y=1.22m
-    (0.20, 0.0, 0.0333, 0.3333, 1.00), // 顶球：中心按 y=h−竖向半径 反算
+  // 球：(x 系数, 高度系数, z 系数, 半径系数)；x/z/半径 ×half，高度 ×h。
+  // 极值球的 x/z 系数 + 半径系数 = 1.0 → 精确顶到 ±half（bbox 0 偏差）。
+  final balls = <(double, double, double, double)>[
+    (-0.45, 0.367, 0.00, 0.55), // 低球，顶 -x：y=0.95m（0.37h），径 550
+    (0.00, 0.550, -0.51, 0.49), // 中球，顶 -z：y=1.43m（0.55h），径 490
+    (0.51, 0.631, 0.00, 0.49), // 中高球，顶 +x：y=1.64m，径 490
+    (0.00, 0.723, 0.53, 0.47), // 高球，顶 +z：y=1.88m，径 470
+    (0.04, 0.0, -0.02, 0.54), // 顶球：中心按 h−r 反算，径 540
   ];
   for (var i = 0; i < balls.length; i++) {
     final b = balls[i];
     final r = b.$4 * half;
-    // 顶球：中心 = h − 竖向半径（顶面严格落在 h）
-    final cy = i == balls.length - 1 ? h - r * b.$5 : b.$2 * h;
+    final cy = i == balls.length - 1 ? h - r : b.$2 * h;
     g.sphere(
       cx: b.$1 * half, cy: cy, cz: b.$3 * half, r: r,
-      lat: 4, lon: 8, role: 'crown',
-      scaleY: b.$5, uv: true,
+      lat: 4, lon: 8, role: 'crown', uv: true,
+    );
+  }
+  // 三根细杆：基部同一点（0,0)，微外撇 2°/8°/8°，杆顶插进球体内部。
+  final stemR0 = half * 0.06, stemR1 = half * 0.036;
+  final stems = <(double, double, double)>[
+    (0.00, 0.904, -0.164), // 2°，偏 -z → 穿过中球与顶球
+    (-0.296, 0.404, 0.00), // 8°，偏 -x → 穿过低球
+    (0.478, 0.654, 0.00), // 8°，偏 +x → 穿过中高球
+  ];
+  for (final s in stems) {
+    g.cylinderAxis(
+      x0: 0, y0: 0, z0: 0,
+      x1: s.$1 * half, y1: s.$2 * h, z1: s.$3 * half,
+      r0: stemR0, r1: stemR1, seg: 6, role: 'trunk',
+      capBottom: true, capTop: true,
     );
   }
   c['crown'] = _hex(0xFF5C8F4A);
@@ -691,4 +903,248 @@ void _buildMaple(
   }
   c['crown'] = _hex(0xFFC0392B); // 秋红档
   c['trunk'] = _hex(0xFF5E4632);
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.3 欧式水景两件
+// ---------------------------------------------------------------------------
+
+/// 竖直 UV 面板（法线朝 +z），四顶点 0..1 UV。用于墙面浮雕板/水幕。
+void _uvPanel(_Geo g, double cx, double cy, double cz, double w, double hh,
+    String role) {
+  final x0 = cx - w / 2, x1 = cx + w / 2;
+  final y0 = cy - hh / 2, y1 = cy + hh / 2;
+  final a = g._vert(x0, y0, cz, 0.0, 0.0);
+  final b = g._vert(x1, y0, cz, 1.0, 0.0);
+  final c = g._vert(x1, y1, cz, 1.0, 1.0);
+  final d = g._vert(x0, y1, cz, 0.0, 1.0);
+  g.quad(a, b, c, d, role);
+}
+
+/// 半圆弧盆：外壁 + 内壁 + 盆沿 + 半圆水面，**全部面带 UV**（拍照贴图集）。
+/// 圆心埋进后墙、弧端截断面落在墙体内 → 视觉上盆从墙里长出来，无悬空件。
+void _arcBasin(
+  _Geo g, {
+  required double cx,
+  required double cz,
+  required double rOuter,
+  required double rimT,
+  required double y0,
+  required double y1,
+  required double startAngle,
+  required double sweep,
+  required int seg,
+  required String role,
+  required double waterY,
+  required String waterRole,
+}) {
+  final rInner = rOuter - rimT;
+  final (ob, ot) = g.cylinderY(
+    cx: cx, cz: cz, y0: y0, y1: y1,
+    r0: rOuter, r1: rOuter, seg: seg, role: role,
+    capBottom: false, capTop: false, uv: true,
+    startAngle: startAngle, sweep: sweep,
+  );
+  final (ib, it) = g.cylinderY(
+    cx: cx, cz: cz, y0: y0, y1: y1,
+    r0: rInner, r1: rInner, seg: seg, role: role,
+    capBottom: false, capTop: false, uv: true,
+    startAngle: startAngle, sweep: sweep,
+  );
+  // 弧两端的截断面（把内外壁连起来）
+  for (final idx in [0, seg]) {
+    g.quad(ob[idx], ot[idx], it[idx], ib[idx], role);
+  }
+  // 盆沿：独立顶点给径向 UV（直接用侧壁顶点会整圈 v=1 拉成条纹）
+  final ro = <int>[];
+  final ri = <int>[];
+  for (var i = 0; i <= seg; i++) {
+    final a = startAngle + sweep * i / seg;
+    final ca = math.cos(a), sa = math.sin(a);
+    ro.add(g._vert(cx + rOuter * ca, y1, cz + rOuter * sa, i / seg, 0.0));
+    ri.add(g._vert(cx + rInner * ca, y1, cz + rInner * sa, i / seg, 1.0));
+  }
+  for (var i = 0; i < seg; i++) {
+    g.quad(ro[i], ro[i + 1], ri[i + 1], ri[i], role);
+  }
+  g.planeYArc(
+    cx: cx, cz: cz, y: waterY, r: rInner - 0.02,
+    startAngle: startAngle, sweep: sweep, seg: seg, role: waterRole,
+  );
+}
+
+/// 水墙喷泉（5000×1200×3200）：后水墙（中央阶梯拱龛）+ 前双层圆盆 + 角部小穹顶。
+///
+/// 布局（z ∈ [-w/2, w/2]）：
+///   · 后墙厚 300，占 z 后部；中央 2.6m 高 3.2m（拱龛开口 1.6×2.2），两翼 2.6m；
+///   · 拱龛 = 4 层向内递减的阶梯环（每层深 80mm）+ 最内深色面；
+///   · 下层半圆盆 Ø2000、高 400，圆心埋进墙里 → 盆前沿精确 = z=+w/2（1200 深）；
+///   · 上层半圆盆 Ø1200、高 700（叠在下层水面里），中柱从盆内升到 1.75m；
+///   · 两翼顶各一个 300 厚小穹顶（椭圆底贴墙厚），落在 100 高基座上。
+void _buildFountainWall(
+    _Geo g, double l, double w, double h, Map<String, String> c) {
+  final zBack = -w / 2;
+  const wallT = 0.30;
+  final zFront = zBack + wallT;
+  final zMid = zBack + wallT / 2;
+  final bayW = l * 0.52; // 中央墙宽 2600
+  final openW = l * 0.32; // 拱龛开口 1600
+  final openY0 = h * 0.11; // 0.352
+  final openY1 = h * 0.80; // 2.56
+  final wingH = h * 0.8125; // 2.60
+
+  // 后墙：两翼（低）+ 中央拱龛两侧墩柱 + 顶部过梁
+  final wingW = (l - bayW) / 2;
+  for (final sx in [-1.0, 1.0]) {
+    g.boxUv(sx * (bayW / 2 + wingW / 2), wingH / 2, zMid, wingW, wingH, wallT,
+        'wall');
+  }
+  final pierW = (bayW - openW) / 2;
+  for (final sx in [-1.0, 1.0]) {
+    g.boxUv(sx * (openW / 2 + pierW / 2), h / 2, zMid, pierW, h, wallT, 'wall');
+  }
+  g.boxUv(0, (openY1 + h) / 2, zMid, openW, h - openY1, wallT, 'wall');
+
+  // 中央阶梯拱龛：4 层环（洞口 → 内缩 3 次），最内环封成深色龛底
+  final rings = <List<int>>[];
+  for (var k = 0; k < 4; k++) {
+    final hw = openW / 2 - 0.14 * k;
+    final y0 = openY0 + 0.05 * k;
+    final y1 = openY1 - 0.20 * k;
+    final z = zFront - 0.08 * k;
+    rings.add([
+      g._vert(-hw, y0, z),
+      g._vert(hw, y0, z),
+      g._vert(hw, y1, z),
+      g._vert(-hw, y1, z),
+    ]);
+  }
+  for (var k = 0; k + 1 < rings.length; k++) {
+    final a = rings[k], b = rings[k + 1];
+    g.quad(a[0], a[1], b[1], b[0], 'niche'); // 下
+    g.quad(a[1], a[2], b[2], b[1], 'niche'); // 右
+    g.quad(a[2], a[3], b[3], b[2], 'niche'); // 上
+    g.quad(a[3], a[0], b[0], b[3], 'niche'); // 左
+  }
+  g.quad(rings.last[0], rings.last[1], rings.last[2], rings.last[3], 'niche');
+
+  // 后墙水幕（左右各一片，避开中央拱龛），贴墙 +4mm 防 z-fight
+  final sheetY0 = h * 0.17;
+  final sheetY1 = wingH - 0.06;
+  final zSheet = zFront + 0.004;
+  final sheetIn = openW / 2 + 0.06; // 0.86
+  final sheetOut = l * 0.47; // 2.35（不越过墙边）
+  _uvPanel(g, -(sheetIn + sheetOut) / 2, (sheetY0 + sheetY1) / 2, zSheet,
+      sheetOut - sheetIn, sheetY1 - sheetY0, 'water');
+  _uvPanel(g, (sheetIn + sheetOut) / 2, (sheetY0 + sheetY1) / 2, zSheet,
+      sheetOut - sheetIn, sheetY1 - sheetY0, 'water');
+
+  // 下层半圆盆 Ø2000 × 400，盆前沿 = bbox 深 1200
+  final rLow = math.min(1.0, w - 0.2);
+  final czB = w / 2 - rLow; // -0.4（埋在后墙里）
+  _arcBasin(g,
+      cx: 0, cz: czB, rOuter: rLow, rimT: 0.12, y0: 0, y1: 0.40,
+      startAngle: 0, sweep: math.pi, seg: 10, role: 'basin',
+      waterY: 0.33, waterRole: 'water');
+  // 上层半圆盆 Ø1200 × 700（底面落地/沉在下层水面下，不悬空）
+  _arcBasin(g,
+      cx: 0, cz: czB, rOuter: 0.60, rimT: 0.10, y0: 0.0, y1: 0.72,
+      startAngle: 0, sweep: math.pi, seg: 8, role: 'basin',
+      waterY: 0.65, waterRole: 'water');
+  // 中柱 + 柱顶小水钵：立在可见半圆盘的中心（半盆圆心埋在墙里 0.1m，
+  // 视觉中心 ≈ 墙面前 0.25m 处），柱底落地 → 不悬空、不被墙吞掉。
+  final czCol = czB + 0.35; // -0.05
+  g.cylinderY(
+    cx: 0, cz: czCol, y0: 0.0, y1: 1.75,
+    r0: 0.10, r1: 0.07, seg: 8, role: 'stone',
+    capBottom: false, capTop: true,
+  );
+  g.cylinderY(
+    cx: 0, cz: czCol, y0: 1.75, y1: 1.83,
+    r0: 0.19, r1: 0.16, seg: 8, role: 'stone',
+  );
+
+  // 角部小穹顶：基座 360×100×300（与墙同厚）+ 椭圆底半球
+  for (final sx in [-1.0, 1.0]) {
+    final dx = sx * (l / 2 - 0.5);
+    g.box(dx, wingH + 0.05, zMid, 0.36, 0.10, wallT, 'stone');
+    g.domeY(
+      cx: dx, baseY: wingH + 0.10, cz: zMid, r: 0.18,
+      lat: 2, lon: 8, role: 'finial', scaleZ: wallT / 0.36,
+    );
+  }
+
+  c['wall'] = _hex(0xFFB9B2A4);
+  c['basin'] = _hex(0xFFA8A296);
+  c['water'] = _hex(0xFF3F7F9A); // 静态深蓝水面（设计锁定，不做水 shader）
+  c['niche'] = _hex(0xFF2E2A26);
+  c['stone'] = _hex(0xFFB3ACA0);
+  c['finial'] = _hex(0xFF9E978A);
+}
+
+/// 罗马弧形石盆（4000×2000×1400）：直背墙（中央阶梯拱龛 + 两侧圆孔浮雕板）
+/// + 半圆弧形盆 Ø4000（半径 2000 = 整个 bbox 深度）+ 半圆水面。
+///
+/// 布局（z ∈ [-w/2, w/2]）：背墙厚 300 贴 bbox 后沿，盆圆心就在墙背面上 →
+/// 盆前沿精确 = z=+1000，弧端 (±2000, -1000) 与背墙两角相接（无悬空）。
+/// 圆孔浮雕板是 UV 贴图面（role pockmark），不做几十个小孔几何。
+void _buildRomanBasin(
+    _Geo g, double l, double w, double h, Map<String, String> c) {
+  final zBack = -w / 2;
+  const wallT = 0.30;
+  final zFront = zBack + wallT;
+  final zMid = zBack + wallT / 2;
+  final openW = l * 0.275; // 1100
+  final openY0 = h * 0.18; // 0.252
+  final openY1 = h * 0.75; // 1.05
+  final pierW = (l - openW) / 2;
+
+  for (final sx in [-1.0, 1.0]) {
+    g.boxUv(sx * (openW / 2 + pierW / 2), h / 2, zMid, pierW, h, wallT, 'wall');
+  }
+  g.boxUv(0, (openY1 + h) / 2, zMid, openW, h - openY1, wallT, 'wall');
+  // 顶部檐口（前后各凸 20mm，后沿不越 bbox）
+  g.boxUv(0, h - 0.05, zMid + 0.02, l, 0.10, wallT + 0.04, 'wall');
+
+  // 中央阶梯拱龛（4 层环 + 深色龛底）
+  final rings = <List<int>>[];
+  for (var k = 0; k < 4; k++) {
+    final hw = openW / 2 - 0.12 * k;
+    final y0 = openY0 + 0.04 * k;
+    final y1 = openY1 - 0.12 * k;
+    final z = zFront - 0.07 * k;
+    rings.add([
+      g._vert(-hw, y0, z),
+      g._vert(hw, y0, z),
+      g._vert(hw, y1, z),
+      g._vert(-hw, y1, z),
+    ]);
+  }
+  for (var k = 0; k + 1 < rings.length; k++) {
+    final a = rings[k], b = rings[k + 1];
+    g.quad(a[0], a[1], b[1], b[0], 'niche');
+    g.quad(a[1], a[2], b[2], b[1], 'niche');
+    g.quad(a[2], a[3], b[3], b[2], 'niche');
+    g.quad(a[3], a[0], b[0], b[3], 'niche');
+  }
+  g.quad(rings.last[0], rings.last[1], rings.last[2], rings.last[3], 'niche');
+
+  // 两侧圆孔浮雕板（UV 承担孔纹）+ 龛内一块小浮雕板
+  for (final sx in [-1.0, 1.0]) {
+    _uvPanel(g, sx * (openW / 2 + pierW / 2), 0.70, zFront + 0.004,
+        pierW * 0.55, 0.90, 'pockmark');
+  }
+  _uvPanel(g, 0, 0.53, zFront - 0.21 + 0.004, 0.30, 0.30, 'pockmark');
+
+  // 半圆弧盆：半径 2000（= 宽/2）覆盖整个 bbox 深度，圆心贴墙背面
+  _arcBasin(g,
+      cx: 0, cz: zBack, rOuter: l / 2, rimT: 0.14, y0: 0, y1: 0.80,
+      startAngle: 0, sweep: math.pi, seg: 14, role: 'basin',
+      waterY: 0.66, waterRole: 'water');
+
+  c['wall'] = _hex(0xFF9A9A94); // 浅石灰档（设计锁定）
+  c['basin'] = _hex(0xFF92928C);
+  c['water'] = _hex(0xFF3F7F9A);
+  c['niche'] = _hex(0xFF565650);
+  c['pockmark'] = _hex(0xFF8E8E86);
 }

@@ -81,9 +81,74 @@ void main() {
       }
     });
 
-    test('models_ext.js：66→69 条，三条 10 键 schema + cat=庭院', () {
+    test('多球造型重做：1000×1000×2600 / 267v / 三杆五球纵向错落 / 俯视近圆', () {
+      final id = CourtyardModels.multiBall;
+      final m = buildCourtyardModel(id);
+      // 尺寸：瘦高 1.0×1.0×2.6（旧版 1.2×1.2×1.8）
+      expect(m.wM, closeTo(1.0, 1e-9));
+      expect(m.dM, closeTo(1.0, 1e-9));
+      expect(m.hM, closeTo(2.6, 1e-9));
+      // 顶点/三角/UV 实测（5 球 lat4×lon8 = 45v 各 + 3 杆 seg6 含端盖 14v 各）
+      expect(m.vertexCount, 267);
+      expect(m.triangleCount, 312);
+      expect(m.uvCount, 225); // 全部球冠顶点带 vt
+      expect(m.uvRoles, ['crown']);
+
+      // bbox 与 spec 0.000mm 偏差（铁律）
+      final parsed = ObjParser.parse(m.objText);
+      expect(parsed.wMm, 1000);
+      expect(parsed.dMm, 1000);
+      expect(parsed.hMm, 2600);
+
+      // 球心高度表：低球 0.35h 档、两球在 0.55~0.65h、顶点球顶面 = h
+      final vs = <double>[];
+      for (final line in m.objText.split('\n')) {
+        if (!line.startsWith('v ')) continue;
+        vs.add(double.parse(line.split(RegExp(r'\s+'))[2]));
+      }
+      bool hasY(double v) => vs.any((y) => (y - v).abs() < 3e-3);
+      // 五个球的顶面（cy + r）：0.367h / 0.55h / 0.631h / 0.723h / 顶点
+      expect(hasY(1.2292), true, reason: '低球顶面（cy=0.367h, 径 550）');
+      expect(hasY(1.6750), true, reason: '中球顶面（cy=0.55h, 径 490）');
+      expect(hasY(1.8856), true, reason: '中高球顶面（cy=0.631h, 径 490）');
+      expect(hasY(2.1148), true, reason: '高球顶面（cy=0.723h, 径 470）');
+      expect(hasY(2.6), true, reason: '最高球顶面必须精确 = h');
+      expect(hasY(0.6792), true, reason: '低球底面（0.26h，冠下留裸杆）');
+
+      // 俯视剪影：外包铺满 0..1，轮廓是圆润团块（非细长条）
+      final sil = silhouetteFor(id)!;
+      final pts = sil.outer.expand((l) => l).toList();
+      var minU = 1.0, maxU = 0.0, minV = 1.0, maxV = 0.0;
+      for (var i = 0; i < pts.length; i += 2) {
+        minU = math.min(minU, pts[i]);
+        maxU = math.max(maxU, pts[i]);
+        minV = math.min(minV, pts[i + 1]);
+        maxV = math.max(maxV, pts[i + 1]);
+      }
+      expect(minU, lessThan(0.001));
+      expect(minV, lessThan(0.001));
+      expect(maxU, greaterThan(0.999));
+      expect(maxV, greaterThan(0.999));
+      // 面积 ≥ 0.55（0..1 方形口径；v0.2.2 旧版 0.59，新版实测 0.624）
+      var area = 0.0;
+      for (var k = 0; k < pts.length; k += 2) {
+        final x1 = pts[k], y1 = pts[k + 1];
+        final x2 = pts[(k + 2) % pts.length], y2 = pts[(k + 3) % pts.length];
+        area += x1 * y2 - x2 * y1;
+      }
+      area = (area / 2).abs();
+      expect(area, greaterThan(0.55), reason: '俯视轮廓面积偏小（可能退化成细条/碎块）');
+
+      // i18n：名称/分类不变
+      final spec = ModelItems.byId(id)!;
+      expect(spec.label, '多球造型');
+      expect(spec.category, '庭院');
+      expect(AppI18n.t('model_$id', lang: 'en').contains('Multi-ball'), true);
+    });
+
+    test('models_ext.js：66→71 条，三条 10 键 schema + cat=庭院', () {
       final ext = readExt();
-      expect(ext.length, 69, reason: 'v0.2.2 追加 3 条后总条目数');
+      expect(ext.length, 71, reason: 'v0.2.3 追加 2 件水景后总条目数');
       for (final id in newIds) {
         final e = ext[id] as Map<String, dynamic>?;
         expect(e, isNotNull, reason: '$id 未写入 models_ext.js');
@@ -127,8 +192,8 @@ void main() {
       expect(r, greaterThan(b), reason: '枫树主色应偏红');
     });
 
-    test('2D 剪影：生成器 85 条，三件都有非空外轮廓', () {
-      expect(modelSilhouettes.length, 85);
+    test('2D 剪影：生成器 87 条，三件都有非空外轮廓', () {
+      expect(modelSilhouettes.length, 87);
       for (final id in newIds) {
         final sil = silhouetteFor(id);
         expect(sil, isNotNull, reason: '$id 缺剪影');
@@ -275,7 +340,7 @@ void main() {
       }
     });
 
-    testWidgets('九件实模（v0.2.1 六件 + 新三件）都有离地高度行', (tester) async {
+    testWidgets('十一件实模（v0.2.1 六件 + 新五件）都有离地高度行', (tester) async {
       final (container, _) = await pumpEditor(tester);
       final roomC = await makeRoom(tester, container);
       for (final id in CourtyardModels.all) {

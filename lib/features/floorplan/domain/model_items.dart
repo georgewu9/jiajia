@@ -810,9 +810,9 @@ class ModelItems {
       place: ModelPlace.floor,
       floorKind: FurnitureKind.asset,
       modelId: 'm_courtyard_multiball',
-      specWmm: 1200,
-      specDmm: 1200,
-      specHmm: 1800,
+      specWmm: 1000,
+      specDmm: 1000,
+      specHmm: 2600,
     ),
     ModelSpec(
       id: 'm_courtyard_maple',
@@ -824,6 +824,29 @@ class ModelItems {
       specWmm: 2000,
       specDmm: 2000,
       specHmm: 4500,
+    ),
+    // ---------- 庭院 v2.3（v0.2.3：+2 件欧式水景，water/wall/basin/pockmark 多 role UV）----------
+    ModelSpec(
+      id: 'm_courtyard_fountainwall',
+      category: '庭院',
+      label: '水墙喷泉',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_fountainwall',
+      specWmm: 5000,
+      specDmm: 1200,
+      specHmm: 3200,
+    ),
+    ModelSpec(
+      id: 'm_courtyard_romanbasin',
+      category: '庭院',
+      label: '罗马石盆',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_romanbasin',
+      specWmm: 4000,
+      specDmm: 2000,
+      specHmm: 1400,
     ),
     // ---------- 家具（v0.1.37：42 件清洗后 OBJ，地面摆放；模型见 models_ext.js cat=家具）----------
     ModelSpec(

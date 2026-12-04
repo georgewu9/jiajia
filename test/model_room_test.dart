@@ -109,10 +109,10 @@ void main() {
   });
 
   group('model: 模型目录（原 app 图标）', () {
-    test('目录齐 + 106 件（v0.3.0 庭院 v2 +6；v0.2.2 +3）', () {
+    test('目录齐 + 108 件（v0.3.0 庭院 v2 +6；v0.2.2 +3；v0.2.3 +2）', () {
       expect(ModelItems.categories,
           ['门', '窗', '柱', '梁', '楼梯', '台面/五金', '特殊墙窗', '庭院', '家具']);
-      expect(ModelItems.all.length, 106);
+      expect(ModelItems.all.length, 108);
       expect(ModelItems.ofCategory('门').length, 11);
       expect(ModelItems.ofCategory('窗').length, 8);
       expect(ModelItems.ofCategory('柱').length, 2);
@@ -120,7 +120,7 @@ void main() {
       expect(ModelItems.ofCategory('楼梯').length, 4);
       expect(ModelItems.ofCategory('台面/五金').length, 12);
       expect(ModelItems.ofCategory('特殊墙窗').length, 2);
-      expect(ModelItems.ofCategory('庭院').length, 20);
+      expect(ModelItems.ofCategory('庭院').length, 22);
       expect(ModelItems.ofCategory('家具').length, 42);
       // 梁柱菜单 = 柱 + 梁 = 7 件（台面/五金 12 件不再进该菜单）
       final liangzhu = ModelItems.byCategories(['柱', '梁']);

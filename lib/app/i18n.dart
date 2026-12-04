@@ -781,6 +781,8 @@ const Map<String, L10nEntry> kStrings = {
   'model_m_courtyard_shrubball': (zh: '灌木球', en: 'Shrub Ball'),
   'model_m_courtyard_multiball': (zh: '多球造型', en: 'Multi-ball Tree'),
   'model_m_courtyard_maple': (zh: '枫树', en: 'Maple Tree'),
+  'model_m_courtyard_fountainwall': (zh: '水墙喷泉', en: 'Water Wall Fountain'),
+  'model_m_courtyard_romanbasin': (zh: '罗马石盆', en: 'Roman Stone Basin'),
   // 庭院照片贴图（物品面板；树/花境/草坪）
   'courtyard_photo_title': (zh: '照片贴图', en: 'Photo texture'),
   'courtyard_photo_hint': (zh: '拍一张植物/花境照片贴到模型上（长边 1024px，自动纠正方向）',

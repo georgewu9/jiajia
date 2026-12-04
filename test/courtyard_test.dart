@@ -33,8 +33,11 @@ void main() {
     'm_garden_tree': ('庭院树（照片）', 2000, 2000, 3500),
     // v0.2.2 庭院树木/灌木三件（models_ext.js，球冠 UV 支持照片）
     'm_courtyard_shrubball': ('灌木球', 800, 800, 1000),
-    'm_courtyard_multiball': ('多球造型', 1200, 1200, 1800),
+    'm_courtyard_multiball': ('多球造型', 1000, 1000, 2600),
     'm_courtyard_maple': ('枫树', 2000, 2000, 4500),
+    // v0.2.3 欧式水景两件（models_ext.js，多 role UV 拍照贴图）
+    'm_courtyard_fountainwall': ('水墙喷泉', 5000, 1200, 3200),
+    'm_courtyard_romanbasin': ('罗马石盆', 4000, 2000, 1400),
   };
 
   Future<(ProviderContainer, WidgetTester)> pumpEditorTall(
@@ -58,9 +61,9 @@ void main() {
   }
 
   group('庭院目录', () {
-    test('20 件存在（v0.3.0 +6 / v0.2.2 +3）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
+    test('22 件存在（v0.3.0 +6 / v0.2.2 +3 / v0.2.3 +2）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
       final items = ModelItems.ofCategory('庭院');
-      expect(items.length, 20);
+      expect(items.length, 22);
       expect(items.map((m) => m.id).toSet(), specs.keys.toSet());
       for (final m in items) {
         final s = specs[m.id]!;
@@ -146,7 +149,7 @@ void main() {
   });
 
   group('庭院 UI', () {
-    testWidgets('模块一级有「庭院」入口 → 二级 20 件网格 + CC-BY 角标/署名', (tester) async {
+    testWidgets('模块一级有「庭院」入口 → 二级 22 件网格 + CC-BY 角标/署名', (tester) async {
       await pumpEditorTall(tester);
       await tester.tap(find.text('模块'));
       await tester.pump();
@@ -156,7 +159,7 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（20 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（22 件）'), findsOneWidget);
       // 网格首末件都在（GridView shrinkWrap 全量构建）
       expect(find.text('遮阳棚支架'), findsOneWidget);
       expect(find.text('庭院树'), findsOneWidget);
@@ -168,6 +171,9 @@ void main() {
       expect(find.text('灌木球'), findsOneWidget);
       expect(find.text('多球造型'), findsOneWidget);
       expect(find.text('枫树'), findsOneWidget);
+      // v0.2.3 两件欧式水景
+      expect(find.text('水墙喷泉'), findsOneWidget);
+      expect(find.text('罗马石盆'), findsOneWidget);
       // fountain 的 CC-BY 角标
       expect(find.text('CC-BY'), findsOneWidget);
       // 署名落在 sheet 底部（app 无关于/设置页）→ 滚到底可见

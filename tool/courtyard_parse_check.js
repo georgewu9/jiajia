@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-/* 庭院 v2 低模真实性探针：从 viewer.js 抽出 parseOBJ 实跑 6 份 models_ext.js 条目。
+/* 庭院 v2 低模真实性探针：从 viewer.js 抽出 parseOBJ 实跑 11 份 models_ext.js 条目。
  *
  * 为什么不用 Dart 侧的解析器：交付要的是「viewer 真能吃的 OBJ」，Dart 通过不代表
  * JS 侧同一份文本能分组/索引正确（vt/斜杠引用是新增路径）。
  *
  * 用法：node tool/courtyard_parse_check.js
- * 退出码 0 = 6 份全过；1 = 有失败（逐条打印原因）。
+ * 退出码 0 = 11 份全过；1 = 有失败（逐条打印原因）。
  */
 const fs = require('fs');
 const path = require('path');
@@ -39,10 +39,18 @@ const ext = JSON.parse(extText.slice(start, extText.lastIndexOf('}') + 1));
 const IDS = ['m_garden_pool', 'm_garden_lawn', 'm_garden_path',
              'm_garden_umbrella', 'm_garden_flowerbed', 'm_garden_tree',
              // v0.2.2：灌木球 / 多球造型 / 枫树（球冠 UV 贴图）
-             'm_courtyard_shrubball', 'm_courtyard_multiball', 'm_courtyard_maple'];
-const TEX_ROLE = { m_garden_lawn: 'slab', m_garden_flowerbed: 'bed',
-                   m_garden_tree: 'crown', m_courtyard_shrubball: 'crown',
-                   m_courtyard_multiball: 'crown', m_courtyard_maple: 'crown' };
+             'm_courtyard_shrubball', 'm_courtyard_multiball', 'm_courtyard_maple',
+             // v0.2.3：水墙喷泉 / 罗马弧形石盆（water/wall/basin/pockmark 多 role UV）
+             'm_courtyard_fountainwall', 'm_courtyard_romanbasin'];
+// 每件的贴图 role 集合：这些 role 必须**每个面**都有 uv（viewer 的 groupHasUv 是全组与），
+// 其余 role 一律不许带 uv（否则贴图会串到色块面）。
+const TEX_ROLES = {
+  m_garden_lawn: ['slab'], m_garden_flowerbed: ['bed'],
+  m_garden_tree: ['crown'], m_courtyard_shrubball: ['crown'],
+  m_courtyard_multiball: ['crown'], m_courtyard_maple: ['crown'],
+  m_courtyard_fountainwall: ['wall', 'basin', 'water'],
+  m_courtyard_romanbasin: ['wall', 'basin', 'pockmark', 'water'],
+};
 
 let fail = 0;
 for (const id of IDS) {
@@ -65,8 +73,9 @@ for (const id of IDS) {
     if (hasUv && uv.length !== g.length * 2) {
       problems.push(m + ' uv 数与顶点数不齐 (' + uv.length + ' vs ' + g.length * 2 + ')');
     }
-    if (TEX_ROLE[id] === m && !hasUv) problems.push(m + ' 是贴图 role 但无 uv');
-    if (TEX_ROLE[id] !== m && hasUv) problems.push(m + ' 非贴图 role 不该有 uv');
+    const tex = TEX_ROLES[id] || [];
+    if (tex.indexOf(m) >= 0 && !hasUv) problems.push(m + ' 是贴图 role 但无 uv');
+    if (tex.indexOf(m) < 0 && hasUv) problems.push(m + ' 非贴图 role 不该有 uv');
   }
   // bbox vs 声明尺寸（±5mm）
   let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];

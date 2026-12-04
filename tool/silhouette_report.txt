@@ -1,6 +1,6 @@
 2D 俯视轮廓生成报告（tool/silhouette_gen.py）
 参数：栅格 128×128, DP ε=0.5px, 外≤80/孔≤40, 线 0..0.90, 距边<0.02 丢, 合并<0.015, 线≤16, 顶面杂乱=cand>60 或线满
-条目：85
+条目：87
 
 id                      faces  verts outP holes lineP  clR ystd/h  note
 1004                     4400   2292   62    0    4    0  0.160  
@@ -30,12 +30,14 @@ m_courtyard_awning        780    572   12    0    2    0  0.199
 m_courtyard_birch        4498   3394   66    1    0    2  0.198  bbox偏差 0.016 !! 无线
 m_courtyard_chair        7182   2580   32    1    0    1  0.144  顶面杂乱跳过(cand=173)
 m_courtyard_fountain     4500   2353   70    0    0    1  0.344  顶面杂乱跳过(cand=413)
+m_courtyard_fountainwall    352    391   44    1    8    0  0.353  
 m_courtyard_greenhouse   5098   2001    4    0    5    0  0.353  
 m_courtyard_maple         216    197   12    0    0    0  0.237  顶面杂乱跳过(cand=50,线满16)
-m_courtyard_multiball     272    243   30    0    0    0  0.211  顶面杂乱跳过(cand=52,线满16)
+m_courtyard_multiball     312    267   25    0    0    0  0.276  顶面杂乱跳过(cand=58,线满16)
 m_courtyard_palm         4498   3576   70    1    0    0  0.172  顶面杂乱跳过(cand=48,线满16)
 m_courtyard_pine         4500   6650   52    0    0    0  0.197  无线
 m_courtyard_railing       504    294    4    0    0    0  0.149  无线
+m_courtyard_romanbasin    182    230   60    1    0    0  0.247  无线
 m_courtyard_sassafras    5000   3925  107    1    4    3  0.216  多块外形 x2 bbox偏差 0.070 !!
 m_courtyard_shrubball     144    108   66    0    0    0  0.288  顶面杂乱跳过(cand=35,线满16)
 m_courtyard_table        5850   2965   20    3    0    1  0.174  顶面杂乱跳过(cand=86)
@@ -99,4 +101,4 @@ bbox 自检越界（需人工看）：
   m_furn_frame_yosemite 误差 0.0547
   m_furn_shower_room 误差 0.0156
 
-输出文件：lib/features/floorplan/domain/model_silhouettes.dart（52015 字节）
+输出文件：lib/features/floorplan/domain/model_silhouettes.dart（54748 字节）
