@@ -423,12 +423,17 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
                     plan: plan,
                     onEdit: () => _openItemDialog(_sel!.id),
                     onRemove: () {
+                      final id = _sel!.id;
+                      // v0.2.2：先记 tex，删件后做 GC（独占文件删除，共享保留）
+                      final tex = plan.items[id]?.tex;
                       ref
                           .read(editorDocProvider.notifier)
                           .mutate((p) {
-                        p.items.remove(_sel!.id);
+                        p.items.remove(id);
                         _sel = null;
                       });
+                      unawaited(PlanTexIo.releaseTex(
+                          ref.read(editorDocProvider).plan, tex));
                       _toast(t('deleted_item'));
                     },
                     onClear: () => setState(() => _sel = null),
@@ -1810,6 +1815,9 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
           _toast(t('nothing_hit'));
           return;
         }
+        // v0.2.2：删件时带走贴图（独占删文件，共享保留）
+        final hitTex =
+            hit.type == 'item' ? plan.items[hit.id]?.tex : null;
         notifier.mutate((p) {
           if (hit.type == 'wall') {
             p.openings.removeWhere((_, o) => o.wallId == hit.id);
@@ -1821,6 +1829,10 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
           }
           if (_sel?.id == hit.id) _sel = null;
         });
+        if (hitTex != null) {
+          unawaited(PlanTexIo.releaseTex(
+              ref.read(editorDocProvider).plan, hitTex));
+        }
         break;
     }
   }
@@ -3434,9 +3446,12 @@ class _ItemDialogState extends ConsumerState<_ItemDialog> {
   }
 
   void _delete() {
+    final tex = ref.read(editorDocProvider).plan.items[widget.itemId]?.tex;
     ref.read(editorDocProvider.notifier).mutate((p) {
       p.items.remove(widget.itemId);
     });
+    // v0.2.2：删除物品即回收其独占贴图（共享文件保留）
+    unawaited(PlanTexIo.releaseTex(ref.read(editorDocProvider).plan, tex));
     _msg(t('deleted_item'));
     widget.onApplied?.call();
     if (context.mounted) Navigator.pop(context);
@@ -3508,7 +3523,8 @@ class _ItemDialogState extends ConsumerState<_ItemDialog> {
       final x = p.items[widget.itemId];
       if (x != null) x.tex = null;
     });
-    if (name != null) await CourtyardTexStore.remove(name);
+    // v0.2.2：摘掉照片也走 GC（同一文件仍被其它件引用 → 保留）
+    await PlanTexIo.releaseTex(ref.read(editorDocProvider).plan, name);
     _msg(t('courtyard_photo_removed'));
     widget.onApplied?.call();
   }

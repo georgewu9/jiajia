@@ -31,6 +31,10 @@ void main() {
     'm_garden_umbrella': ('遮阳伞', 2500, 2500, 2600),
     'm_garden_flowerbed': ('花境', 2000, 800, 450),
     'm_garden_tree': ('庭院树（照片）', 2000, 2000, 3500),
+    // v0.2.2 庭院树木/灌木三件（models_ext.js，球冠 UV 支持照片）
+    'm_courtyard_shrubball': ('灌木球', 800, 800, 1000),
+    'm_courtyard_multiball': ('多球造型', 1200, 1200, 1800),
+    'm_courtyard_maple': ('枫树', 2000, 2000, 4500),
   };
 
   Future<(ProviderContainer, WidgetTester)> pumpEditorTall(
@@ -54,9 +58,9 @@ void main() {
   }
 
   group('庭院目录', () {
-    test('17 件存在（v0.3.0 +6）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
+    test('20 件存在（v0.3.0 +6 / v0.2.2 +3）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
       final items = ModelItems.ofCategory('庭院');
-      expect(items.length, 17);
+      expect(items.length, 20);
       expect(items.map((m) => m.id).toSet(), specs.keys.toSet());
       for (final m in items) {
         final s = specs[m.id]!;
@@ -142,7 +146,7 @@ void main() {
   });
 
   group('庭院 UI', () {
-    testWidgets('模块一级有「庭院」入口 → 二级 17 件网格 + CC-BY 角标/署名', (tester) async {
+    testWidgets('模块一级有「庭院」入口 → 二级 20 件网格 + CC-BY 角标/署名', (tester) async {
       await pumpEditorTall(tester);
       await tester.tap(find.text('模块'));
       await tester.pump();
@@ -152,7 +156,7 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（17 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（20 件）'), findsOneWidget);
       // 网格首末件都在（GridView shrinkWrap 全量构建）
       expect(find.text('遮阳棚支架'), findsOneWidget);
       expect(find.text('庭院树'), findsOneWidget);
@@ -160,22 +164,28 @@ void main() {
       // v0.3.0 六件（参数化低模）也在同一网格
       expect(find.text('水池'), findsOneWidget);
       expect(find.text('庭院树（照片）'), findsOneWidget);
+      // v0.2.2 三件（灌木球 / 多球造型 / 枫树）
+      expect(find.text('灌木球'), findsOneWidget);
+      expect(find.text('多球造型'), findsOneWidget);
+      expect(find.text('枫树'), findsOneWidget);
       // fountain 的 CC-BY 角标
       expect(find.text('CC-BY'), findsOneWidget);
       // 署名落在 sheet 底部（app 无关于/设置页）→ 滚到底可见
       await tester.scrollUntilVisible(
         find.textContaining('3D 素材署名'),
         300,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: find.byType(Scrollable).at(1),
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('3D 素材署名'), findsOneWidget);
       expect(find.textContaining('pndrdm'), findsOneWidget);
-      // 返回一级（先把表头滚回可视区：17 件后表头会滚出屏幕）
+      // 返回一级（先把表头滚回可视区：20 件后表头会滚出屏幕）
+      // 注意：面板里有 3 个 Scrollable（模块 tab 条 / sheet ListView / 网格），
+      // 只有 sheet（at(1)）能同时滚到署名区和表头。
       await tester.scrollUntilVisible(
         find.text('← 模块'),
         -300,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: find.byType(Scrollable).at(1),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('← 模块'));

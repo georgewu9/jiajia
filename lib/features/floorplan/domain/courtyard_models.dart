@@ -1,4 +1,4 @@
-/// 庭院 v2 · 6 件参数化低模（**纯 Dart**，不 import Flutter）。
+/// 庭院 v2 · 9 件参数化低模（**纯 Dart**，不 import Flutter）。
 ///
 /// 几何思路沿用 v0.2.0-P2 的 garden_mesh_builder（盒/柱/球累加器 + role 分组），
 /// 但输出改成**静态** `JJ_EXT_MODELS` 条目：尺寸由条目 w/d/h 声明，viewer 的
@@ -27,7 +27,13 @@ class CourtyardModels {
   static const String flowerBed = 'm_garden_flowerbed';
   static const String tree = 'm_garden_tree';
 
-  /// 六件（顺序 = 菜单顺序）。
+  // v0.2.2：三件树木/灌木低模（id 前缀 m_courtyard_，与 v0.1.36 的 CC0 素材同前缀；
+  // 模型仍由本文件的生成器产出、写进 models_ext.js，不进 v0.1.36 的素材表）。
+  static const String shrubBall = 'm_courtyard_shrubball';
+  static const String multiBall = 'm_courtyard_multiball';
+  static const String maple = 'm_courtyard_maple';
+
+  /// 九件（顺序 = 菜单顺序；v0.2.2 +3 件接在六件之后）。
   static const List<String> all = [
     pool,
     lawn,
@@ -35,6 +41,9 @@ class CourtyardModels {
     umbrella,
     flowerBed,
     tree,
+    shrubBall,
+    multiBall,
+    maple,
   ];
 
   /// 支持照片贴图的件 → 贴图 role（viewer 侧按 uv 自动命中，Dart 侧只做 UI 判定）。
@@ -42,6 +51,9 @@ class CourtyardModels {
     lawn: 'slab',
     flowerBed: 'bed',
     tree: 'crown',
+    shrubBall: 'crown',
+    multiBall: 'crown',
+    maple: 'crown',
   };
 
   static bool isTexModel(String? modelId) =>
@@ -329,6 +341,9 @@ const Map<String, (int, int, int)> courtyardDefaultMm = {
   CourtyardModels.umbrella: (2500, 2500, 2600),
   CourtyardModels.flowerBed: (2000, 800, 450),
   CourtyardModels.tree: (2000, 2000, 3500),
+  CourtyardModels.shrubBall: (800, 800, 1000),
+  CourtyardModels.multiBall: (1200, 1200, 1800),
+  CourtyardModels.maple: (2000, 2000, 4500),
 };
 
 const Map<String, String> courtyardNameZh = {
@@ -338,6 +353,9 @@ const Map<String, String> courtyardNameZh = {
   CourtyardModels.umbrella: '遮阳伞',
   CourtyardModels.flowerBed: '花境',
   CourtyardModels.tree: '庭院树（照片）',
+  CourtyardModels.shrubBall: '灌木球',
+  CourtyardModels.multiBall: '多球造型',
+  CourtyardModels.maple: '枫树',
 };
 
 const Map<String, String> courtyardNameEn = {
@@ -347,6 +365,9 @@ const Map<String, String> courtyardNameEn = {
   CourtyardModels.umbrella: 'Garden umbrella',
   CourtyardModels.flowerBed: 'Flower bed',
   CourtyardModels.tree: 'Garden tree (photo)',
+  CourtyardModels.shrubBall: 'Garden shrub ball',
+  CourtyardModels.multiBall: 'Garden multi-ball tree',
+  CourtyardModels.maple: 'Garden maple',
 };
 
 /// 生成一件（默认尺寸，米制）。
@@ -374,6 +395,15 @@ CourtyardModel buildCourtyardModel(String id) {
     case CourtyardModels.tree:
       _buildTree(geo, l, w, h, colors);
       uvRoles.add('crown');
+    case CourtyardModels.shrubBall:
+      _buildShrubBall(geo, l, w, h, colors);
+      uvRoles.add('crown');
+    case CourtyardModels.multiBall:
+      _buildMultiBall(geo, l, w, h, colors);
+      uvRoles.add('crown');
+    case CourtyardModels.maple:
+      _buildMaple(geo, l, w, h, colors);
+      uvRoles.add('crown');
     default:
       throw ArgumentError('未知庭院模型: $id');
   }
@@ -391,12 +421,13 @@ CourtyardModel buildCourtyardModel(String id) {
     hM: h,
     primaryColor: primary,
     roleColors: colors,
-    objText: geo.objText('garden_${id.replaceFirst('m_garden_', '')}'),
+    objText: geo.objText(
+        'garden_${id.replaceFirst(RegExp(r'^m_(garden|courtyard)_'), '')}'),
     uvRoles: uvRoles,
   );
 }
 
-/// 全部六件。
+/// 全部九件。
 List<CourtyardModel> buildAllCourtyardModels() =>
     [for (final id in CourtyardModels.all) buildCourtyardModel(id)];
 
@@ -561,4 +592,103 @@ void _buildTree(_Geo g, double l, double w, double h, Map<String, String> c) {
   );
   c['crown'] = _hex(0xFF4A7A3C);
   c['trunk'] = _hex(0xFF6B4F36);
+}
+
+/// 灌木球：细树干 + 单球冠（贴图 role crown，整球 UV）。
+///
+/// 球冠半径 = 声明宽/深的一半（x/z 极值精确落在采样点上），
+/// 竖向 scaleY 由「冠底接树干顶、冠顶 = 声明高度」反推 → bbox 与 spec 严格一致。
+void _buildShrubBall(
+    _Geo g, double l, double w, double h, Map<String, String> c) {
+  final trunkH = h * 0.40;
+  final trunkR = math.max(0.02, math.min(l, w) * 0.05);
+  g.cylinderY(
+    cx: 0, cz: 0, y0: 0, y1: trunkH,
+    r0: trunkR * 1.1, r1: trunkR * 0.85,
+    seg: 8, role: 'trunk', capBottom: true, capTop: false,
+  );
+  final crownR = math.min(l, w) / 2;
+  final scaleY = (h - trunkH * 0.92) / (2 * crownR);
+  g.sphere(
+    cx: 0, cy: h - crownR * scaleY, cz: 0, r: crownR,
+    lat: 6, lon: 12, role: 'crown',
+    scaleY: scaleY, uv: true,
+  );
+  c['crown'] = _hex(0xFF4E8A45);
+  c['trunk'] = _hex(0xFF6B4F36);
+}
+
+/// 多球造型（云片/多头式）：主干 + 5 个高低错落小球，球全部 UV。
+///
+/// 布局（相对量，任何尺寸都成立）：x/z 取 ±声明半宽为极值，由对角两球顶到；
+/// 顶球中心 = h − (球径×竖向压缩)，保证冠顶 = 声明高度；底 = 主干落地。
+void _buildMultiBall(
+    _Geo g, double l, double w, double h, Map<String, String> c) {
+  final trunkH = h * 0.52;
+  final trunkR = math.max(0.02, math.min(l, w) * 0.06);
+  g.cylinderY(
+    cx: 0, cz: 0, y0: 0, y1: trunkH,
+    r0: trunkR * 1.25, r1: trunkR * 0.8,
+    seg: 8, role: 'trunk', capBottom: true, capTop: true,
+  );
+  final half = math.min(l, w) / 2;
+  // (x 系数, 高度系数, z 系数, 半径系数, 竖向压缩)；x/z/半径 = ×half，高度 = ×h
+  final balls = <(double, double, double, double, double)>[
+    (0.50, 0.6389, 0.20, 0.50, 1.00), // y=1.15m
+    (-0.50, 0.6000, -0.1667, 0.50, 1.00), // y=1.08m
+    (0.10, 0.7222, 0.4333, 0.5667, 0.90), // y=1.30m
+    (-0.1333, 0.6778, -0.60, 0.40, 0.85), // y=1.22m
+    (0.20, 0.0, 0.0333, 0.3333, 1.00), // 顶球：中心按 y=h−竖向半径 反算
+  ];
+  for (var i = 0; i < balls.length; i++) {
+    final b = balls[i];
+    final r = b.$4 * half;
+    // 顶球：中心 = h − 竖向半径（顶面严格落在 h）
+    final cy = i == balls.length - 1 ? h - r * b.$5 : b.$2 * h;
+    g.sphere(
+      cx: b.$1 * half, cy: cy, cz: b.$3 * half, r: r,
+      lat: 4, lon: 8, role: 'crown',
+      scaleY: b.$5, uv: true,
+    );
+  }
+  c['crown'] = _hex(0xFF5C8F4A);
+  c['trunk'] = _hex(0xFF6B4F36);
+}
+
+/// 枫树：微收树干 + 4 层扁椭球叠成圆润伞冠（风格化，非写实叶簇）。
+///
+/// 默认色秋红档（crown）。最下层球冠半径 = 声明宽/深的一半，
+/// 最上层球冠顶 = 声明高度；层间竖向半径互相重叠，不出现悬浮球。
+void _buildMaple(
+    _Geo g, double l, double w, double h, Map<String, String> c) {
+  final trunkH = h * 0.556;
+  final trunkR = math.max(0.03, math.min(l, w) * 0.075);
+  g.cylinderY(
+    cx: 0, cz: 0, y0: 0, y1: trunkH,
+    r0: trunkR, r1: trunkR * 0.66, // 微收
+    seg: 8, role: 'trunk', capBottom: true, capTop: false,
+  );
+  final cw = math.min(l, w) / 2; // 冠幅半径 = 声明半宽
+  // (高度系数, 半径系数, 竖向压缩, x 偏移, z 偏移)；顶层的中心由「顶面 = h」反算。
+  // 层厚重叠大、半径慢慢收（1.00→0.97→0.90→0.80）→ 一整团圆润宽冠，
+  // 横向偏移 2~5cm 打破对称（不越 bbox：偏移量都留在半径余量内）。
+  final layers = <(double, double, double, double, double)>[
+    (0.6222, 1.00, 0.38, 0.00, 0.00), // 2.80m → 2.42..3.18
+    (0.7067, 0.97, 0.40, 0.02, -0.01), // 3.18m → 2.79..3.57
+    (0.8044, 0.90, 0.42, -0.04, 0.03), // 3.62m → 3.24..4.00
+    (0.0, 0.80, 0.60, 0.05, -0.02), // 顶层顶面 = 4.50m → 4.02..4.50
+  ];
+  for (var i = 0; i < layers.length; i++) {
+    final ly = layers[i];
+    final r = ly.$2 * cw;
+    final yRad = r * ly.$3;
+    final cy = i == layers.length - 1 ? h - yRad : ly.$1 * h;
+    g.sphere(
+      cx: ly.$4 * cw, cy: cy, cz: ly.$5 * cw, r: r,
+      lat: 4, lon: 8, role: 'crown',
+      scaleY: ly.$3, uv: true,
+    );
+  }
+  c['crown'] = _hex(0xFFC0392B); // 秋红档
+  c['trunk'] = _hex(0xFF5E4632);
 }

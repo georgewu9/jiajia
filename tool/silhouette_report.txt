@@ -1,6 +1,6 @@
 2D 俯视轮廓生成报告（tool/silhouette_gen.py）
 参数：栅格 128×128, DP ε=0.5px, 外≤80/孔≤40, 线 0..0.90, 距边<0.02 丢, 合并<0.015, 线≤16, 顶面杂乱=cand>60 或线满
-条目：82
+条目：85
 
 id                      faces  verts outP holes lineP  clR ystd/h  note
 1004                     4400   2292   62    0    4    0  0.160  
@@ -31,10 +31,13 @@ m_courtyard_birch        4498   3394   66    1    0    2  0.198  bbox偏差 0.01
 m_courtyard_chair        7182   2580   32    1    0    1  0.144  顶面杂乱跳过(cand=173)
 m_courtyard_fountain     4500   2353   70    0    0    1  0.344  顶面杂乱跳过(cand=413)
 m_courtyard_greenhouse   5098   2001    4    0    5    0  0.353  
+m_courtyard_maple         216    197   12    0    0    0  0.237  顶面杂乱跳过(cand=50,线满16)
+m_courtyard_multiball     272    243   30    0    0    0  0.211  顶面杂乱跳过(cand=52,线满16)
 m_courtyard_palm         4498   3576   70    1    0    0  0.172  顶面杂乱跳过(cand=48,线满16)
 m_courtyard_pine         4500   6650   52    0    0    0  0.197  无线
 m_courtyard_railing       504    294    4    0    0    0  0.149  无线
 m_courtyard_sassafras    5000   3925  107    1    4    3  0.216  多块外形 x2 bbox偏差 0.070 !!
+m_courtyard_shrubball     144    108   66    0    0    0  0.288  顶面杂乱跳过(cand=35,线满16)
 m_courtyard_table        5850   2965   20    3    0    1  0.174  顶面杂乱跳过(cand=86)
 m_courtyard_tree         4499   5496   47    0    0    1  0.148  顶面杂乱跳过(cand=26,线满16)
 m_furn_armchair          4500   2198   80    0    0    0  0.212  顶面杂乱跳过(cand=671)
@@ -86,8 +89,8 @@ m_garden_pool              50     36    4    0    0    0  0.248  无线
 m_garden_tree             144    108   64    0    0    0  0.290  顶面杂乱跳过(cand=35,线满16)
 m_garden_umbrella          92     63   68    0    0    0  0.000  无线
 
-顶面杂乱整件跳过（lines=[]，cand>60）：19 件
-  1007, 7005, 7007, 7105, m_courtyard_chair, m_courtyard_fountain, m_courtyard_palm, m_courtyard_table, m_courtyard_tree, m_furn_armchair, m_furn_basin, m_furn_hob, m_furn_marble_sink, m_furn_sofa_cushion, m_furn_sofa_large, m_furn_stool, m_furn_toilet, m_furn_washer_dryer, m_garden_tree
+顶面杂乱整件跳过（lines=[]，cand>60）：22 件
+  1007, 7005, 7007, 7105, m_courtyard_chair, m_courtyard_fountain, m_courtyard_maple, m_courtyard_multiball, m_courtyard_palm, m_courtyard_shrubball, m_courtyard_table, m_courtyard_tree, m_furn_armchair, m_furn_basin, m_furn_hob, m_furn_marble_sink, m_furn_sofa_cushion, m_furn_sofa_large, m_furn_stool, m_furn_toilet, m_furn_washer_dryer, m_garden_tree
 
 bbox 自检越界（需人工看）：
   m_courtyard_birch 误差 0.0156
@@ -96,4 +99,4 @@ bbox 自检越界（需人工看）：
   m_furn_frame_yosemite 误差 0.0547
   m_furn_shower_room 误差 0.0156
 
-输出文件：lib/features/floorplan/domain/model_silhouettes.dart（50163 字节）
+输出文件：lib/features/floorplan/domain/model_silhouettes.dart（52015 字节）

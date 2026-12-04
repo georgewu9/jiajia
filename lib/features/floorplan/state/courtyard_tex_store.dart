@@ -18,6 +18,11 @@ class CourtyardTexStore {
 
   static const String dirName = 'courtyard_tex';
 
+  /// 测试注入：非空时 root==null 的调用都落到该目录。
+  /// widget 测试没有插件注册，getApplicationDocumentsDirectory 会抛
+  /// MissingPlatformDirectoryException；生产路径永远为 null（本字段不动）。
+  static Directory? debugRoot;
+
   /// 文件名白名单：只允许字母数字、点、下划线、连字符（防路径穿越）。
   static String safeName(String raw) {
     final base = raw.split(RegExp(r'[\\/]')).last.trim();
@@ -27,7 +32,7 @@ class CourtyardTexStore {
   }
 
   static Future<Directory> directory({Directory? root}) async {
-    final base = root ?? await getApplicationDocumentsDirectory();
+    final base = root ?? debugRoot ?? await getApplicationDocumentsDirectory();
     final d = Directory('${base.path}/$dirName');
     if (!await d.exists()) {
       await d.create(recursive: true);
@@ -151,6 +156,24 @@ class PlanTexIo {
     final packed = await CourtyardTexStore.pack(namesOf(plan), root: root);
     if (packed.isNotEmpty) data[key] = packed;
     return jsonEncode(data);
+  }
+
+  /// v0.2.2：删除物品后回收贴图文件（GC）。
+  ///
+  /// 调用时机：物品已从 plan 移除之后（此时 plan.items 只剩存活件）。
+  /// 规则（保守，不误删）：同一文件名仍被**其他件**引用 → 保留；
+  /// 独占（无人引用）→ 删文件。返回 true 表示文件已删除，false 表示
+  /// 保留/文件本就不存在/名字非法（调用方不需要区分，静默即可）。
+  static Future<bool> releaseTex(FloorPlan plan, String? name,
+      {Directory? root}) async {
+    final n = name == null ? null : CourtyardTexStore.safeName(name);
+    if (n == null || n.isEmpty) return false;
+    for (final it in plan.items.values) {
+      final t = it.tex;
+      if (t == null || t.isEmpty) continue;
+      if (CourtyardTexStore.safeName(t) == n) return false; // 共享 → 保留
+    }
+    return CourtyardTexStore.remove(n, root: root);
   }
 
   /// 已存文件字节 → 导出文本（main 列表导出走这条；不动原文件）。

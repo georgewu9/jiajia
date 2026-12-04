@@ -777,6 +777,10 @@ const Map<String, L10nEntry> kStrings = {
   'model_m_garden_umbrella': (zh: '遮阳伞', en: 'Garden Umbrella'),
   'model_m_garden_flowerbed': (zh: '花境', en: 'Flower Bed'),
   'model_m_garden_tree': (zh: '庭院树（照片）', en: 'Garden Tree (Photo)'),
+  // 庭院 v2.2（v0.2.2：+3 件灌木/造型低模）
+  'model_m_courtyard_shrubball': (zh: '灌木球', en: 'Shrub Ball'),
+  'model_m_courtyard_multiball': (zh: '多球造型', en: 'Multi-ball Tree'),
+  'model_m_courtyard_maple': (zh: '枫树', en: 'Maple Tree'),
   // 庭院照片贴图（物品面板；树/花境/草坪）
   'courtyard_photo_title': (zh: '照片贴图', en: 'Photo texture'),
   'courtyard_photo_hint': (zh: '拍一张植物/花境照片贴到模型上（长边 1024px，自动纠正方向）',

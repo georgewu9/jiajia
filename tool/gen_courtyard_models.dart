@@ -23,8 +23,6 @@ void main(List<String> args) {
     stderr.writeln('models_ext.js 里找不到 window.JJ_EXT_MODELS');
     exit(1);
   }
-  final objStart = txt.indexOf('{', marker);
-  final objEnd = _matchBrace(txt, objStart);
 
   final models = buildAllCourtyardModels();
   stdout.writeln('${'id'.padRight(22)}${'verts'.padLeft(7)}'
@@ -47,13 +45,16 @@ void main(List<String> args) {
     if (span != null) {
       txt = txt.substring(0, span.$1) + entry + txt.substring(span.$2);
     } else {
+      // 每次追加后整体长度变化 → objEnd 必须按**当前** txt 重算，
+      // 否则第二条新条目会插进上一条的文本中间（静默写坏 JSON）。
+      final objEnd = _matchBrace(txt, txt.indexOf('{', marker));
       final head = txt.substring(0, objEnd).replaceFirst(RegExp(r',\s*$'), '');
       final tail = txt.substring(objEnd);
       txt = '$head,$entry$tail';
     }
   }
-  final count = RegExp(r'"m_garden_[a-z]+":').allMatches(txt).length;
-  stdout.writeln('garden entries=$count bytes=${txt.length} '
+  final count = RegExp(r'"m_(?:garden|courtyard)_[a-z]+":').allMatches(txt).length;
+  stdout.writeln('courtyard entries=$count bytes=${txt.length} '
       '(${(txt.length / 1024).toStringAsFixed(1)} KB)');
   if (check) return;
   File(path).writeAsStringSync(txt);

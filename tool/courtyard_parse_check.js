@@ -37,8 +37,12 @@ const start = extText.indexOf('{', extText.indexOf('window.JJ_EXT_MODELS'));
 const ext = JSON.parse(extText.slice(start, extText.lastIndexOf('}') + 1));
 
 const IDS = ['m_garden_pool', 'm_garden_lawn', 'm_garden_path',
-             'm_garden_umbrella', 'm_garden_flowerbed', 'm_garden_tree'];
-const TEX_ROLE = { m_garden_lawn: 'slab', m_garden_flowerbed: 'bed', m_garden_tree: 'crown' };
+             'm_garden_umbrella', 'm_garden_flowerbed', 'm_garden_tree',
+             // v0.2.2：灌木球 / 多球造型 / 枫树（球冠 UV 贴图）
+             'm_courtyard_shrubball', 'm_courtyard_multiball', 'm_courtyard_maple'];
+const TEX_ROLE = { m_garden_lawn: 'slab', m_garden_flowerbed: 'bed',
+                   m_garden_tree: 'crown', m_courtyard_shrubball: 'crown',
+                   m_courtyard_multiball: 'crown', m_courtyard_maple: 'crown' };
 
 let fail = 0;
 for (const id of IDS) {
