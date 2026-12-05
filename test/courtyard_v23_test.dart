@@ -201,7 +201,7 @@ void main() {
 
     test('models_ext.js 71 条：两件 10 键 schema + 老 69 条一条不少', () {
       final ext = readExt();
-      expect(ext.length, 71);
+      expect(ext.length, 72);
       for (final id in waterIds) {
         final e = ext[id] as Map<String, dynamic>?;
         expect(e, isNotNull, reason: '$id 未写入 models_ext.js');
@@ -244,8 +244,8 @@ void main() {
     });
 
     test('ModelSpec：两件进「庭院」菜单，拍照白名单命中 water', () {
-      expect(ModelItems.ofCategory('庭院').length, 22);
-      expect(ModelItems.all.length, 108);
+      expect(ModelItems.ofCategory('庭院').length, 23);
+      expect(ModelItems.all.length, 109);
       for (final id in waterIds) {
         final s = ModelItems.byId(id)!;
         expect(s.category, '庭院');
@@ -268,7 +268,7 @@ void main() {
     });
 
     test('2D 剪影：87 条，两件轮廓都铺满 0..1 外包', () {
-      expect(modelSilhouettes.length, 87);
+      expect(modelSilhouettes.length, 88);
       for (final id in waterIds) {
         final sil = silhouetteFor(id);
         expect(sil, isNotNull, reason: '$id 缺剪影');
@@ -307,7 +307,7 @@ void main() {
       return (container, tester);
     }
 
-    testWidgets('庭院菜单 22 件含两件水景', (tester) async {
+    testWidgets('庭院菜单 23 件含两件水景', (tester) async {
       await pumpEditor(tester);
       await tester.tap(find.text('模块'));
       await tester.pump();
@@ -315,7 +315,7 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（22 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（23 件）'), findsOneWidget);
       expect(find.text('水墙喷泉'), findsOneWidget);
       expect(find.text('罗马石盆'), findsOneWidget);
     });

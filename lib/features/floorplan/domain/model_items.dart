@@ -848,6 +848,18 @@ class ModelItems {
       specDmm: 2000,
       specHmm: 1400,
     ),
+    // ---------- 庭院 v2.4（v0.2.4：+1 件红枫盆景，纯色块特别件；面数放宽到 ~3000 内）----------
+    ModelSpec(
+      id: 'm_courtyard_momiji',
+      category: '庭院',
+      label: '红枫盆景',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_momiji',
+      specWmm: 1200,
+      specDmm: 1200,
+      specHmm: 1500,
+    ),
     // ---------- 家具（v0.1.37：42 件清洗后 OBJ，地面摆放；模型见 models_ext.js cat=家具）----------
     ModelSpec(
       id: 'm_furn_armoire',

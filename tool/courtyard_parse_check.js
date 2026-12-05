@@ -41,7 +41,9 @@ const IDS = ['m_garden_pool', 'm_garden_lawn', 'm_garden_path',
              // v0.2.2：灌木球 / 多球造型 / 枫树（球冠 UV 贴图）
              'm_courtyard_shrubball', 'm_courtyard_multiball', 'm_courtyard_maple',
              // v0.2.3：水墙喷泉 / 罗马弧形石盆（water/wall/basin/pockmark 多 role UV）
-             'm_courtyard_fountainwall', 'm_courtyard_romanbasin'];
+             'm_courtyard_fountainwall', 'm_courtyard_romanbasin',
+             // v0.2.4：红枫盆景（纯色块，0 vt；面数放宽的特别件）
+             'm_courtyard_momiji'];
 // 每件的贴图 role 集合：这些 role 必须**每个面**都有 uv（viewer 的 groupHasUv 是全组与），
 // 其余 role 一律不许带 uv（否则贴图会串到色块面）。
 const TEX_ROLES = {

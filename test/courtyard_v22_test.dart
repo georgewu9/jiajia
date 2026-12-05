@@ -146,9 +146,9 @@ void main() {
       expect(AppI18n.t('model_$id', lang: 'en').contains('Multi-ball'), true);
     });
 
-    test('models_ext.js：66→71 条，三条 10 键 schema + cat=庭院', () {
+    test('models_ext.js：66→71→72 条，三条 10 键 schema + cat=庭院', () {
       final ext = readExt();
-      expect(ext.length, 71, reason: 'v0.2.3 追加 2 件水景后总条目数');
+      expect(ext.length, 72, reason: 'v0.2.3 +2 水景 / v0.2.4 +1 红枫盆景后总条目数');
       for (final id in newIds) {
         final e = ext[id] as Map<String, dynamic>?;
         expect(e, isNotNull, reason: '$id 未写入 models_ext.js');
@@ -192,8 +192,8 @@ void main() {
       expect(r, greaterThan(b), reason: '枫树主色应偏红');
     });
 
-    test('2D 剪影：生成器 87 条，三件都有非空外轮廓', () {
-      expect(modelSilhouettes.length, 87);
+    test('2D 剪影：生成器 87→88 条，三件都有非空外轮廓', () {
+      expect(modelSilhouettes.length, 88);
       for (final id in newIds) {
         final sil = silhouetteFor(id);
         expect(sil, isNotNull, reason: '$id 缺剪影');

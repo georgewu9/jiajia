@@ -38,6 +38,8 @@ void main() {
     // v0.2.3 欧式水景两件（models_ext.js，多 role UV 拍照贴图）
     'm_courtyard_fountainwall': ('水墙喷泉', 5000, 1200, 3200),
     'm_courtyard_romanbasin': ('罗马石盆', 4000, 2000, 1400),
+    // v0.2.4 红枫盆景一件（models_ext.js，纯色块；面数放宽的特别件）
+    'm_courtyard_momiji': ('红枫盆景', 1200, 1200, 1500),
   };
 
   Future<(ProviderContainer, WidgetTester)> pumpEditorTall(
@@ -61,9 +63,9 @@ void main() {
   }
 
   group('庭院目录', () {
-    test('22 件存在（v0.3.0 +6 / v0.2.2 +3 / v0.2.3 +2）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
+    test('23 件存在（v0.3.0 +6 / v0.2.2 +3 / v0.2.3 +2 / v0.2.4 +1）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
       final items = ModelItems.ofCategory('庭院');
-      expect(items.length, 22);
+      expect(items.length, 23);
       expect(items.map((m) => m.id).toSet(), specs.keys.toSet());
       for (final m in items) {
         final s = specs[m.id]!;
@@ -159,7 +161,7 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（22 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（23 件）'), findsOneWidget);
       // 网格首末件都在（GridView shrinkWrap 全量构建）
       expect(find.text('遮阳棚支架'), findsOneWidget);
       expect(find.text('庭院树'), findsOneWidget);

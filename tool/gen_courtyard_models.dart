@@ -14,6 +14,11 @@ import 'dart:io';
 
 import 'package:jiajia/features/floorplan/domain/courtyard_models.dart';
 
+/// 顶点预算：常规件 800（历史习惯线）。红枫盆景是特别件——
+/// 用户授权用到 ~3000 面以内做富细节（云片/苔藓/尖石分段数拉高），
+/// 顶点随之到 ~1500，单独放宽预算并记录在案。
+const Map<String, int> _vertexBudget = {'m_courtyard_momiji': 1700};
+
 void main(List<String> args) {
   final check = args.contains('--check');
   final path = 'assets/web/models_ext.js';
@@ -36,7 +41,7 @@ void main(List<String> args) {
     stdout.writeln('${m.id.padRight(22)}${m.vertexCount.toString().padLeft(7)}'
         '${m.triangleCount.toString().padLeft(7)}${m.uvCount.toString().padLeft(6)}'
         '  ${roles.join(',')}');
-    if (m.vertexCount > 800) {
+    if (m.vertexCount > (_vertexBudget[m.id] ?? 800)) {
       stderr.writeln('顶点超预算: ${m.id} = ${m.vertexCount}');
       exit(2);
     }

@@ -41,7 +41,10 @@ class CourtyardModels {
   static const String fountainWall = 'm_courtyard_fountainwall';
   static const String romanBasin = 'm_courtyard_romanbasin';
 
-  /// 十一件（顺序 = 菜单顺序；v0.2.2 +3 件接在六件之后，v0.2.3 +2 件接在末尾）。
+  // v0.2.4：红枫盆景（日式枯山水摆景，纯色块不进拍照白名单；特别件面数放宽）。
+  static const String momiji = 'm_courtyard_momiji';
+
+  /// 十二件（顺序 = 菜单顺序；v0.2.2 +3 件接在六件之后，v0.2.3 +2 件、v0.2.4 +1 件接在末尾）。
   static const List<String> all = [
     pool,
     lawn,
@@ -54,6 +57,7 @@ class CourtyardModels {
     maple,
     fountainWall,
     romanBasin,
+    momiji,
   ];
 
   /// 支持照片贴图的件 → 主贴图 role（viewer 侧按 uv 自动命中**所有** UV 材质，
@@ -229,6 +233,12 @@ class _Geo {
 
   /// 半球穹顶（开口朝下，落底环半径 [r]）。[scaleZ] 把半球底压成椭圆，
   /// 用于贴在窄墙厚上（墙 300 厚时 dome 的 z 半径只能 150）。
+  ///
+  /// [flipWinding]（v0.2.4 新增，默认 false = 老路径逐字节不变）把三角/四边形的
+  /// 顶点序反过来。用途：2D 俯视剪影（tool/silhouette_gen.py）的栅格只填
+  /// **俯视投影为 CCW** 的面，而 domeY 的原生绕向在俯视下是 CW，整块丘体在剪影里
+  /// 会被当成背面漏掉（红枫盆景的苔藓小岛就是俯视轮廓主体）。viewer 用
+  /// DoubleSide + 背面法线翻转，3D 观感不受绕向影响。
   void domeY({
     required double cx,
     required double baseY,
@@ -240,6 +250,7 @@ class _Geo {
     double scaleY = 1.0,
     double scaleZ = 1.0,
     bool uv = false,
+    bool flipWinding = false,
   }) {
     final rings = <List<int>>[];
     for (var i = 0; i <= lat; i++) {
@@ -261,7 +272,13 @@ class _Geo {
       for (var j = 0; j < lon; j++) {
         final a = rings[i][j], b = rings[i][j + 1];
         final c = rings[i + 1][j + 1], d = rings[i + 1][j];
-        if (i == 0) {
+        if (flipWinding) {
+          if (i == 0) {
+            tri(a, d, c, role);
+          } else {
+            quad(a, d, c, b, role);
+          }
+        } else if (i == 0) {
           tri(a, c, d, role);
         } else {
           quad(a, b, c, d, role);
@@ -532,6 +549,7 @@ const Map<String, (int, int, int)> courtyardDefaultMm = {
   CourtyardModels.maple: (2000, 2000, 4500),
   CourtyardModels.fountainWall: (5000, 1200, 3200),
   CourtyardModels.romanBasin: (4000, 2000, 1400),
+  CourtyardModels.momiji: (1200, 1200, 1500),
 };
 
 const Map<String, String> courtyardNameZh = {
@@ -546,6 +564,7 @@ const Map<String, String> courtyardNameZh = {
   CourtyardModels.maple: '枫树',
   CourtyardModels.fountainWall: '水墙喷泉',
   CourtyardModels.romanBasin: '罗马石盆',
+  CourtyardModels.momiji: '红枫盆景',
 };
 
 const Map<String, String> courtyardNameEn = {
@@ -560,6 +579,7 @@ const Map<String, String> courtyardNameEn = {
   CourtyardModels.maple: 'Garden maple',
   CourtyardModels.fountainWall: 'Water Wall Fountain',
   CourtyardModels.romanBasin: 'Roman Stone Basin',
+  CourtyardModels.momiji: 'Red Maple Bonsai',
 };
 
 /// 生成一件（默认尺寸，米制）。
@@ -602,6 +622,9 @@ CourtyardModel buildCourtyardModel(String id) {
     case CourtyardModels.romanBasin:
       _buildRomanBasin(geo, l, w, h, colors);
       uvRoles.addAll(['wall', 'basin', 'pockmark', 'water']);
+    case CourtyardModels.momiji:
+      _buildMomiji(geo, l, w, h, colors);
+      // 纯色块：无贴图 role（texRoles 不收录 → 拍照面板不出现）。
     default:
       throw ArgumentError('未知庭院模型: $id');
   }
@@ -625,7 +648,7 @@ CourtyardModel buildCourtyardModel(String id) {
   );
 }
 
-/// 全部十一件。
+/// 全部十二件。
 List<CourtyardModel> buildAllCourtyardModels() =>
     [for (final id in CourtyardModels.all) buildCourtyardModel(id)];
 
@@ -1147,4 +1170,213 @@ void _buildRomanBasin(
   c['water'] = _hex(0xFF3F7F9A);
   c['niche'] = _hex(0xFF565650);
   c['pockmark'] = _hex(0xFF8E8E86);
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.4 红枫盆景（1200×1200×1500，纯色块特别件）
+// ---------------------------------------------------------------------------
+
+/// 苔藓小岛的三坨扁 dome：中心 (x, z)、水平半径 r、丘顶高度 apex（mm），
+/// 以及 dome 的 (lat, lon) 分段。三个丘顶面取 max → 肾形小岛。
+///
+/// 这三个数同时是「落地基准」：石/配植/树基的 y 都由 [momijiMossTop] 反算，
+/// 所以几何与苔藓顶面严格同源，不会出现悬浮件。
+const List<(double, double, double, double, int, int)> momijiMounds = [
+  (130, 70, 470, 130, 16, 16), // 主丘：+x 极值 600 / 苔藓最高 130
+  (-140, -180, 420, 115, 14, 16), // 左前丘：-z 极值 -600
+  (300, 380, 220, 95, 8, 12), // 前右小叶：+z 极值 600
+];
+
+/// 苔藓顶面高度（mm）：圆丘截面 `apex·√(1-(d/r)²)`，d 为到丘心的水平距离。
+double momijiMossTop(double x, double z) {
+  var best = 0.0;
+  for (final m in momijiMounds) {
+    final dx = x - m.$1, dz = z - m.$2;
+    final d = math.sqrt(dx * dx + dz * dz);
+    if (d >= m.$3) continue;
+    final hh = m.$4 * math.sqrt(1 - (d / m.$3) * (d / m.$3));
+    if (hh > best) best = hh;
+  }
+  return best;
+}
+
+/// 红枫盆景：S/之字绞干红枫（5 坨压扁云片）+ 苔藓小岛 + 灰石（尖石/叠板/碎石）
+/// + 蕨与尖叶两簇配植。全部纯色块（无 UV），八件拍照白名单不变。
+///
+/// bbox 铁律（0.000mm）：极值全部落在原语的采样点上——
+///   · 顶 = 顶坨球极（phi=0 → cy + r·0.55 = 1500）；
+///   · 左右 = 左/右坨球赤道（lat 偶数 → phi=π/2 被采样，x = cx ± r）；
+///   · 前后 = 苔藓丘底环（lon 被 4 整除 → theta=π/2 被采样，z = cz ± r）；
+///   · 底 = 苔藓丘底环 y=0。
+void _buildMomiji(_Geo g, double l, double w, double h, Map<String, String> c) {
+  // mm → 米（l=宽/x、w=深/z、h=高/y；默认 1200/1200/1500 时系数恒为 1）
+  double ax(double mm) => mm / 1200.0 * l;
+  double ay(double mm) => mm / 1500.0 * h;
+  double az(double mm) => mm / 1200.0 * w;
+  final zs = w / l; // dome 的 z 向压缩（默认 1）
+
+  // ---- 苔藓小岛（落 y=0，顶面 95~130）
+  for (final m in momijiMounds) {
+    g.domeY(
+      cx: ax(m.$1), baseY: 0, cz: az(m.$2), r: ax(m.$3),
+      lat: m.$5, lon: m.$6, role: 'moss',
+      scaleY: m.$4 / m.$3, scaleZ: zs, flipWinding: true,
+    );
+  }
+
+  // ---- 红枫主干：4 段 cylinderAxis 收梢串联成 S/之字（基部嵌进苔藓顶面）
+  // 节点 (x, y, z) mm；基部 y=110 < 苔藓顶面 126 → 生根不悬空。
+  const trunkPts = [
+    (10.0, 110.0, 55.0),
+    (72.0, 330.0, 45.0),
+    (-28.0, 500.0, 30.0),
+    (78.0, 780.0, 15.0),
+    (40.0, 900.0, 5.0),
+  ];
+  const trunkR = [94.0, 82.0, 68.0, 54.0, 40.0];
+  // 一段枝干：两端各外伸半个半径 → 折点处相邻两段互相咬住，不露断缝
+  void seg(double x0, double y0, double z0, double x1, double y1, double z1,
+      double r0, double r1, int n) {
+    final dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    final len = math.sqrt(dx * dx + dy * dy + dz * dz);
+    final ux = dx / len, uy = dy / len, uz = dz / len;
+    g.cylinderAxis(
+      x0: ax(x0 - ux * r0 * 0.5),
+      y0: ay(y0 - uy * r0 * 0.5),
+      z0: az(z0 - uz * r0 * 0.5),
+      x1: ax(x1 + ux * r1 * 0.5),
+      y1: ay(y1 + uy * r1 * 0.5),
+      z1: az(z1 + uz * r1 * 0.5),
+      r0: ax(r0), r1: ax(r1), seg: n, role: 'trunk',
+    );
+  }
+  for (var i = 0; i < 4; i++) {
+    final a = trunkPts[i], b = trunkPts[i + 1];
+    seg(a.$1, a.$2, a.$3, b.$1, b.$2, b.$3, trunkR[i], trunkR[i + 1], 8);
+  }
+  // 一级左长枝：分支点取主干折点 (-28, 500, 30) ≈ y=0.333h，往 -x **水平偏下**伸出，
+  // 末端 (-430, 475, 60) 的 y 比分支点低 25mm（末端 y ≤ 分支点 y，绝不上挑），
+  // 末端坐进最低云片（球心 y=460 = 5 坨云片最低，云片下沿 361mm 比枝端还低
+  // 114mm → 读作「平伸 + 下垂垂冠」）。枝干露出段约 220mm，肉眼看得出是长枝。
+  seg(-28, 500, 30, -430, 475, 60, 52, 28, 8);
+  // 右上枝（挂中右云片）
+  seg(78, 780, 15, 370, 1045, 35, 50, 26, 8);
+  // 上探主梢（穿进顶坨云片）
+  seg(40, 900, 5, 118, 1300, 0, 40, 24, 8);
+  // 细枝（挂小填云片 -150,1100,-60）
+  seg(70, 1090, 0, -155, 1100, -58, 20, 11, 6);
+
+  // ---- 红叶云片 5 坨：压扁球（scaleY=0.55），全部被上述枝干实体穿透
+  // (cx, cy, cz, r) mm；顶坨 cy 由「顶面 = 1500」反算。
+  //
+  // v0.2.4 定点修复：左长枝改水平/下垂后，「中左下垂」坨被移到 (cx=-420, cy=460)，
+  // 它同时是**全部 5 坨里球心 y 最低**的一坨（= 末端云片），且 cx-r=-600mm
+  // 正好落在 bbox 的 -x 边界轴上（铁律：-x 极值顶点精确落轴，0.000mm 偏差）。
+  // 云片下沿 461-180×0.55=361mm 比左枝末端(475mm)还低 114mm → 垂冠读感。
+  // 其余 4 坨（顶/中右/低中/小填）位置保持不变。
+  const squash = 0.55;
+  final crowns = <(double, double, double, double)>[
+    (118, 1500 - 260 * squash, 0, 260), // 顶坨（头重）
+    (370, 1045, 35, 230), // 中右
+    (-420, 460, 60, 180), // 中左下垂（**最低云片**，左长枝末端所挂）
+    (0, 640, 30, 210), // 低中（主干穿过）
+    (-150, 1100, -60, 180), // 小填
+  ];
+  for (final cr in crowns) {
+    g.sphere(
+      cx: ax(cr.$1), cy: ay(cr.$2), cz: az(cr.$3), r: ax(cr.$4),
+      lat: 6, lon: 12, role: 'crown', scaleY: squash,
+    );
+  }
+
+  // ---- 尖石（左 -x，视觉重点）：两层六面锥叠成锥形石柱，高 ~300
+  const cuspX = -330.0, cuspZ = -80.0;
+  final cuspY = momijiMossTop(cuspX, cuspZ) - 8; // 埋进苔藓 8mm
+  g.cylinderY(
+    cx: ax(cuspX), cz: az(cuspZ), y0: ay(cuspY), y1: ay(cuspY + 175),
+    r0: ax(68), r1: ax(42), seg: 6, role: 'cusp',
+  );
+  g.cylinderY(
+    cx: ax(cuspX + 6), cz: az(cuspZ + 4), y0: ay(cuspY + 175),
+    y1: ay(cuspY + 300), r0: ax(42), r1: ax(9), seg: 6, role: 'cusp',
+  );
+
+  // ---- 平叠板石 3 块（中前，薄 box 错位叠放，模拟汀步）
+  // 三层错位叠成阶梯状汀步（上层架在下层上，向 +x/+z 逐层错开）
+  const slabs = <(double, double, double, double, double)>[
+    (150, 330, 300, 44, 190),
+    (185, 380, 250, 38, 165),
+    (215, 430, 205, 32, 140),
+  ];
+  var slabY = momijiMossTop(150, 330) - 4;
+  for (final s in slabs) {
+    g.box(ax(s.$1), ay(slabY + s.$4 / 2), az(s.$2), ax(s.$3), ay(s.$4),
+        az(s.$5), 'slab');
+    slabY += s.$4;
+  }
+
+  // ---- 碎石 2 块（苔藓边缘，低细分球 + 轻微 noise）
+  const rubble = <(double, double, double)>[
+    (-380, -60, 72),
+    (330, -150, 58),
+  ];
+  for (final r in rubble) {
+    final y0 = momijiMossTop(r.$1, r.$2);
+    g.sphere(
+      cx: ax(r.$1), cy: ay(y0 + r.$3 * 0.62), cz: az(r.$2), r: ax(r.$3),
+      lat: 4, lon: 8, role: 'rubble', scaleY: 0.62, noise: 0.10,
+    );
+  }
+
+  // ---- 蕨类 1 簇（左）：6 片薄叶放射，每片两段折起 + 尖
+  const fx = -250.0, fz = 40.0;
+  final fy = momijiMossTop(fx, fz) - 5;
+  for (var k = 0; k < 6; k++) {
+    final a = (-150 + k * 52) * math.pi / 180;
+    final len = 190.0 + (k % 3) * 26.0;
+    final rise = 120.0 + (k % 2) * 30.0;
+    final w0 = 34.0;
+    final dx = math.cos(a), dz = math.sin(a);
+    final px = -math.sin(a), pz = math.cos(a);
+    final x1 = fx + dx * len * 0.42, y1 = fy + rise * 0.55;
+    final z1 = fz + dz * len * 0.42;
+    final x2 = fx + dx * len * 0.78, y2 = fy + rise * 0.88;
+    final z2 = fz + dz * len * 0.78;
+    final x3 = fx + dx * len, y3 = fy + rise, z3 = fz + dz * len;
+    final w1 = w0 * 0.92 / 2, w2 = w0 * 0.62 / 2;
+    final a0 = g._vert(ax(fx + px * w0 / 2), ay(fy), az(fz + pz * w0 / 2));
+    final b0 = g._vert(ax(fx - px * w0 / 2), ay(fy), az(fz - pz * w0 / 2));
+    final a1 = g._vert(ax(x1 + px * w1), ay(y1), az(z1 + pz * w1));
+    final b1 = g._vert(ax(x1 - px * w1), ay(y1), az(z1 - pz * w1));
+    final a2 = g._vert(ax(x2 + px * w2), ay(y2), az(z2 + pz * w2));
+    final b2 = g._vert(ax(x2 - px * w2), ay(y2), az(z2 - pz * w2));
+    final tip = g._vert(ax(x3), ay(y3), az(z3));
+    g.quad(a0, b0, b1, a1, 'fern');
+    g.quad(a1, b1, b2, a2, 'fern');
+    g.tri(a2, b2, tip, 'fern');
+  }
+
+  // ---- 尖叶 1 簇（右）：5 根三角锥放射（挺立，色更深）
+  const sx = 420.0, sz = 170.0;
+  final sy = momijiMossTop(sx, sz) - 12;
+  for (var k = 0; k < 5; k++) {
+    final a = (90 + k * 72) * math.pi / 180;
+    final dx = math.cos(a), dz = math.sin(a);
+    final len = 130.0 + (k % 2) * 22.0;
+    g.cylinderAxis(
+      x0: ax(sx + dx * 12), y0: ay(sy), z0: az(sz + dz * 12),
+      x1: ax(sx + dx * len * 0.55), y1: ay(sy + len),
+      z1: az(sz + dz * len * 0.55),
+      r0: ax(22), r1: ax(2), seg: 3, role: 'spike',
+    );
+  }
+
+  c['crown'] = _hex(0xFFC23B22); // 枫红
+  c['trunk'] = _hex(0xFF6E5B4E); // 灰褐
+  c['moss'] = _hex(0xFF5E7A3E); // 苔绿
+  c['cusp'] = _hex(0xFF5A5A58); // 尖石
+  c['slab'] = _hex(0xFF9A9A94); // 板石
+  c['rubble'] = _hex(0xFF7A7A76); // 碎石
+  c['fern'] = _hex(0xFF6FA050); // 蕨（亮绿）
+  c['spike'] = _hex(0xFF4E8A4E); // 尖叶（深绿）
 }
