@@ -224,6 +224,12 @@ class LibModelsStore {
     }
   }
 
+  /// 忘掉某个 id 的名字缓存（覆盖/删除后调用）：_nameCache 只增不删，
+  /// 覆盖后旧名会残留在 2D 标注里，落盘时 remember 会写回新名。
+  static void forget(String id) {
+    _nameCache.remove(id);
+  }
+
   Future<File> _file() async {
     final app = root ?? await getApplicationDocumentsDirectory();
     return File('${app.path}/$fileName');
@@ -295,26 +301,59 @@ class LibModelsStore {
   /// 合并导入：id 重复 → 跳过计数；同名同分类 → 加 (1)。规则同 PlanIo 重名。
   /// 导入是轮廓补算的唯一闸口：条目自带 sil → 原样保留（不被重算覆盖）；
   /// 旧文件没带 → 这里用 [LibModel.withSilhouette] 现算（失败留 null，仍可入库）。
+  ///
+  /// [overwriteExisting]=true 时：id 重复 → **原地覆盖**（id 不变、位置不变），
+  /// 平面里 `items[].lib` 的既有引用自动指向新几何；名字冲突检查排除被替换
+  /// 的那一条自己（否则同 id 同名会被误判成冲突 → 变成「名(1)」）。
   static LibMergeResult merge(
     List<LibModel> existing,
-    List<LibModel> incoming,
-  ) {
+    List<LibModel> incoming, {
+    bool overwriteExisting = false,
+  }) {
     final out = <LibModel>[...existing];
     var added = 0;
     var skipped = 0;
+    var overwritten = 0;
     for (final m in incoming) {
-      if (out.any((x) => x.id == m.id)) {
-        skipped++;
+      final idx = out.indexWhere((x) => x.id == m.id);
+      if (idx >= 0) {
+        if (!overwriteExisting) {
+          skipped++;
+          continue;
+        }
+        // 原地覆盖：id 不变（引用不断）、插回原 index（列表顺序不变）。
+        // 先摘掉旧条目再定名：唯一性检查要排除「被替换掉的那一条自己」。
+        out.removeAt(idx);
+        final replaced = LibModel(
+          id: m.id,
+          name: uniqueName(out, m.name, m.cat),
+          cat: m.cat,
+          subCat: m.subCat,
+          wM: m.wM,
+          dM: m.dM,
+          hM: m.hM,
+          color: m.color,
+          objText: m.objText,
+          sil: m.sil,
+        ).withSilhouette();
+        out.insert(idx, replaced);
+        overwritten++;
         continue;
       }
       out.add(m.withSilhouette().copyWith(name: uniqueName(out, m.name, m.cat)));
       added++;
     }
-    return LibMergeResult(models: out, added: added, skipped: skipped);
+    return LibMergeResult(
+      models: out,
+      added: added,
+      skipped: skipped,
+      overwritten: overwritten,
+    );
   }
 
   /// 给 3D setPlan 用的 `libs` 载荷：只含本户型 items 引用到的库模型（去重）。
-  /// 形状：`[{id, n, obj, w, d, h, c}]`（n=名字，占位回退时显示；c=占位色）。
+  /// 形状：`[{id, n, obj, w, d, h, c, v}]`（n=名字，占位回退时显示；c=占位色；
+  /// v=几何内容短哈希 → 3D 端几何缓存的版本键，同 id 同尺寸换了 OBJ 也会重算）。
   static Future<List<Map<String, dynamic>>> payloadForPlan(
     FloorPlan plan, {
     LibModelsStore? store,
@@ -338,6 +377,9 @@ class LibModelsStore {
         'h': m.hM,
         // v0.1.38：用条目自己的色（导入时定），旧数据也有散列默认色
         'c': m.color,
+        // v0.2.5：几何内容短哈希（md5 前 8 位）→ 3D 端 libCache 的版本键。
+        // 同 id 同 w/d/h 但换了 objText 时版本变 → 3D 不再复用旧几何。
+        'v': _md5Hex(m.objText).substring(0, 8),
       });
     }
     return out;
@@ -348,16 +390,33 @@ class LibModelsStore {
       all.where((m) => ModelLeaves.isUserAsset(m.cat)).toList(growable: false);
 }
 
+/// 统计 [plans] 里有多少个平面 item 引用库模型 [libId]（`items[].lib == libId`
+/// 累加；lib 为 null 的 item 不计）。纯函数：删除流程用它定确认框文案
+/// （0 → 「无法恢复」；>0 → 「被 N 处引用，将显示占位框」），单测直接钉住。
+int countLibRefsInPlans(Iterable<FloorPlan> plans, String libId) {
+  var n = 0;
+  for (final p in plans) {
+    for (final i in p.items.values) {
+      if (i.lib == libId) n++;
+    }
+  }
+  return n;
+}
+
 /// 合并结果（供 SnackBar 报「导入 X 条，跳过 Y 条重复」）。
 class LibMergeResult {
   final List<LibModel> models;
   final int added;
   final int skipped;
 
+  /// 覆盖导入时**原地替换**掉的条目数（默认 0 = 没走覆盖路径）。
+  final int overwritten;
+
   const LibMergeResult({
     required this.models,
     required this.added,
     required this.skipped,
+    this.overwritten = 0,
   });
 }
 

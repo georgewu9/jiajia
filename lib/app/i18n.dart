@@ -529,6 +529,37 @@ const Map<String, L10nEntry> kStrings = {
     zh: '已在库中：{0}（id 重复，已跳过）',
     en: 'Already in the library: {0} (duplicate id skipped)',
   ),
+  'model_exists_title': (zh: '模型已存在', en: 'Model already exists'),
+  'overwrite_same_id_ask': (
+    zh: 'ID 相同，是否覆盖原有模型？',
+    en: 'Same ID — overwrite the existing model?',
+  ),
+  'overwrite_batch_ask': (
+    zh: '其中 {0} 个模型 ID 已存在，覆盖？',
+    en: '{0} model IDs already exist — overwrite?',
+  ),
+  'overwrite': (zh: '覆盖', en: 'Overwrite'),
+  'overwrite_done': (zh: '已覆盖原有模型', en: 'Existing model overwritten'),
+  'import_count_overwrite': (
+    zh: '导入 {0} 件，覆盖 {1} 件，跳过 {2} 件',
+    en: 'Imported {0}, overwrote {1}, skipped {2}',
+  ),
+  // v0.2.5 第 2 轮：用户模型删除（长按 tile → 操作面板 → 删除确认框）
+  'lib_export_json': (zh: '导出 JSON', en: 'Export JSON'),
+  'lib_delete_title': (zh: '删除模型', en: 'Delete model'),
+  'lib_delete_target': (
+    zh: '将删除「{0}」（ID {1}）',
+    en: 'Deleting "{0}" (ID {1})',
+  ),
+  'lib_delete_confirm': (
+    zh: '删除后无法恢复，确定删除？',
+    en: 'This cannot be undone. Delete anyway?',
+  ),
+  'lib_delete_refs_confirm': (
+    zh: '已被 {0} 个平面引用，删除后这些位置将显示为占位框，确定删除？',
+    en: 'Referenced by {0} plan position(s). After deletion those positions show a placeholder box. Delete anyway?',
+  ),
+  'lib_deleted': (zh: '已删除', en: 'Deleted'),
   'import_failed': (zh: '导入失败', en: 'Import failed'),
   'importing_file': (zh: '正在导入「{0}」…', en: 'Importing "{0}"…'),
   'read_file_failed': (zh: '读取文件失败：{0}', en: 'Failed to read the file: {0}'),

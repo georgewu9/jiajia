@@ -718,7 +718,9 @@
   }
 
   function libGeometry(lib) {
-    var key = lib.id + '|' + lib.w + '|' + lib.d + '|' + lib.h;
+    // 缓存键带几何版本号 v（objText 的短哈希）：同 id 同尺寸但换了 OBJ 时，
+    // 版本变 → 不再命中旧缓存，3D 立刻换成新几何（旧载荷没有 v → 兜底空串）。
+    var key = lib.id + '|' + lib.w + '|' + lib.d + '|' + lib.h + '|' + (lib.v || '');
     if (libCache[key]) return libCache[key];
     if (!lib.obj) return null;
     var parsed = parseOBJ(lib.obj);

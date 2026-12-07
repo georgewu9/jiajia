@@ -350,11 +350,15 @@ class UserModelMergeResult {
   final int skipped;
   final int invalid;
 
+  /// 覆盖导入时**原地替换**掉的条目数（默认 0 = 没走覆盖路径）。
+  final int overwritten;
+
   const UserModelMergeResult({
     required this.models,
     required this.added,
     required this.skipped,
     required this.invalid,
+    this.overwritten = 0,
   });
 }
 
@@ -364,10 +368,12 @@ class UserModelMerger {
 
   /// 批量：逐条走 ObjParser 闸（5000 面/300KB），失败计入 invalid；
   /// id 已存在 → 跳过；同名同分类 → 名字加 (1)（LibModelsStore.merge 规则）。
+  /// [overwriteExisting]=true 时：id 已存在 → 原地覆盖（id 不变、位置不变）。
   static Future<UserModelMergeResult> merge(
     LibModelsStore store,
     List<LibModel> incoming, {
     int invalid = 0,
+    bool overwriteExisting = false,
   }) async {
     final existing = await store.load();
     var bad = invalid;
@@ -380,19 +386,32 @@ class UserModelMerger {
         bad++;
       }
     }
-    final r = LibModelsStore.merge(existing, ok);
+    final r = LibModelsStore.merge(
+      existing,
+      ok,
+      overwriteExisting: overwriteExisting,
+    );
+    if (r.overwritten > 0) {
+      // 2D 名字缓存是只增的静态表 → 覆盖的 id 先忘掉旧名（save 会写回新名）。
+      for (final m in ok) {
+        if (existing.any((x) => x.id == m.id)) {
+          LibModelsStore.forget(m.id);
+        }
+      }
+    }
     await store.save(r.models);
     return UserModelMergeResult(
       models: r.models,
       added: r.added,
       skipped: r.skipped + bad,
       invalid: bad,
+      overwritten: r.overwritten,
     );
   }
 }
 
 /// 单件入库结果。
-enum SingleImportStatus { added, duplicate, rejected }
+enum SingleImportStatus { added, duplicate, rejected, overwritten }
 
 class SingleImportResult {
   final SingleImportStatus status;
@@ -406,10 +425,14 @@ class SingleImportResult {
 class SingleModelImporter {
   const SingleModelImporter._();
 
+  /// [overwrite]=true 时：id 已存在 → **原地覆盖**那条（id 不变，平面里的引用
+  /// 自动指向新几何），返回 [SingleImportStatus.overwritten] + 覆盖后的 model。
+  /// overwrite=false（默认）→ 行为不变：返回 duplicate，**不写库**。
   static Future<SingleImportResult> add(
     LibModelsStore store,
-    ModelTransferItem item,
-  ) async {
+    ModelTransferItem item, {
+    bool overwrite = false,
+  }) async {
     try {
       ObjParserGate.check(item.objText);
     } on ObjParseException catch (e) {
@@ -420,10 +443,26 @@ class SingleModelImporter {
     }
     final existing = await store.load();
     if (existing.any((m) => m.id == item.id)) {
-      return SingleImportResult(
-        SingleImportStatus.duplicate,
-        model: existing.firstWhere((m) => m.id == item.id),
+      if (!overwrite) {
+        return SingleImportResult(
+          SingleImportStatus.duplicate,
+          model: existing.firstWhere((m) => m.id == item.id),
+        );
+      }
+      // 覆盖：走 merge 的原地替换路径（id/位置不变，名字冲突排除自己）。
+      final r = LibModelsStore.merge(
+        existing,
+        [item.toLibModel()],
+        overwriteExisting: true,
       );
+      // 2D 名字缓存是只增的静态表 → 覆盖后忘掉旧名（save 会写回新名）。
+      LibModelsStore.forget(item.id);
+      await store.save(r.models);
+      final saved = r.models.firstWhere(
+        (m) => m.id == item.id,
+        orElse: () => item.toLibModel(),
+      );
+      return SingleImportResult(SingleImportStatus.overwritten, model: saved);
     }
     final list = await store.add(item.toLibModel());
     final saved = list.firstWhere(

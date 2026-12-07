@@ -172,6 +172,22 @@ class PlanStore {
     }
   }
 
+  /// plans/ 下的 .json 原始文件列表（不解析 JSON）：给「引用计数」这类
+  /// 只读扫描用——调用方自己逐文件读、逐文件容错（坏文件跳过不中断）。
+  /// 环境不支持（如单测无 path_provider）→ 空表。
+  Future<List<File>> listFiles() async {
+    try {
+      final dir = await _dir();
+      return dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .toList(growable: false);
+    } catch (_) {
+      return const <File>[];
+    }
+  }
+
   /// 已存户型列表（按保存时间新→旧）。环境不支持（如单测）→ 空表。
   Future<List<PlanEntry>> list() async {
     final out = <PlanEntry>[];

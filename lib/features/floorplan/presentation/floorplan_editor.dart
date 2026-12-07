@@ -813,6 +813,7 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
         onPickSpec: _startPlacingModel,
         onPickLib: _startPlacingLib,
         onBack: _openModuleSheet,
+        onLibsChanged: () => unawaited(_reloadLibModels()),
       ),
     );
   }
@@ -846,8 +847,12 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
 
   /// 全量导入（v0.1.38）：逐条写回 LibModelsStore，libId 已存在跳过；
   /// 解析失败/缺字段/超闸的条目宽容跳过并计数 → 「导入 N 件，跳过 M 件」。
+  /// v0.2.5：文件里有 id 已存在的条目时，先问「其中 N 个模型 ID 已存在，覆盖？」
+  /// —— 确认 → 原地覆盖（id 不变），取消 → 走原路径（跳过重复）。
   Future<void> _importAllUserModels() async {
     Navigator.pop(context); // 收一级菜单
+    // 覆盖确认框挂 root nav（不用 sheet context：选择器期间 sheet 可能已死）。
+    final nav = Navigator.of(context, rootNavigator: true);
     PlatformFile? file;
     try {
       file = await ModelFiles.pickModelFile(
@@ -869,20 +874,40 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
       _toast(t('read_user_models_failed', args: [_errText(e)]));
       return;
     }
+    // 先数一数「会覆盖几条」：文件里的 id 与库里已有的 id 相同 → 会被覆盖。
+    var dupCount = 0;
+    try {
+      final existing = await _libStore.load();
+      final ids = existing.map((m) => m.id).toSet();
+      dupCount = payload.models.where((m) => ids.contains(m.id)).length;
+    } catch (_) {
+      dupCount = 0;
+    }
+    var overwrite = false;
+    if (dupCount > 0) {
+      overwrite = await _askOverwrite(
+        nav,
+        message: t('overwrite_batch_ask', args: [dupCount]),
+      );
+    }
     UserModelMergeResult r;
     try {
       r = await UserModelMerger.merge(
         _libStore,
         payload.models,
         invalid: payload.invalid,
+        overwriteExisting: overwrite,
       );
     } catch (e) {
       _toast(t('import_failed_reason', args: [_errText(e)]));
       return;
     }
     if (!mounted) return;
-    await _reloadLibModels(); // 新条目立刻进 2D 轮廓缓存
-    _toast(t('import_count', args: [r.added, r.skipped]));
+    await _reloadLibModels(); // 新条目立刻进 2D 轮廓缓存（覆盖后旧剪影也换掉）
+    // 覆盖/跳过都要报数，不许静默。
+    _toast(r.overwritten > 0
+        ? t('import_count_overwrite', args: [r.added, r.overwritten, r.skipped])
+        : t('import_count', args: [r.added, r.skipped]));
   }
 
   /// 用户素材（v0.1.38）：无分类（cat 空/未知）用户模型 + cat=用户素材 的条目。
@@ -896,6 +921,7 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
         libStore: _libStore,
         onPick: _startPlacingLib,
         onBack: _openModuleSheet,
+        onLibsChanged: () => unawaited(_reloadLibModels()),
       ),
     );
   }
@@ -933,6 +959,7 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
         onPick: _startPlacingTabItem,
         onBack: _openModuleSheet,
         libStore: _libStore,
+        onLibsChanged: () => unawaited(_reloadLibModels()),
       ),
     );
   }
@@ -4605,10 +4632,14 @@ class _FurnitureTabSheet extends StatefulWidget {
   final VoidCallback onBack;
   final LibModelsStore libStore;
 
+  /// 模型库变了（导入/覆盖）→ 编辑器级 2D 剪影/名字缓存重读。
+  final VoidCallback? onLibsChanged;
+
   const _FurnitureTabSheet({
     required this.onPick,
     required this.onBack,
     required this.libStore,
+    this.onLibsChanged,
   });
 
   @override
@@ -4735,8 +4766,15 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
     // 结果提示走 root messenger：sheet 在选择器期间被销毁也照样可见。
     if (out != null) _rootSnack(nav, _importResultText(out));
     // 库刷新仍留在 sheet 侧：sheet 没了就跳过刷新，但上面的提示已经发出。
-    if (out == null || out.status != ModelImportStatus.added || !mounted) return;
+    // 覆盖（overwritten）也要刷新：2D 剪影/名字得跟上新几何。
+    if (out == null || !mounted) return;
+    if (out.status != ModelImportStatus.added &&
+        out.status != ModelImportStatus.overwritten) {
+      return;
+    }
     await _reloadLibs();
+    // 编辑器级 2D 缓存（剪影/名字）也要重读：覆盖后旧剪影必须换掉。
+    widget.onLibsChanged?.call();
     if (!mounted) return;
     setState(() => _cat = out.model?.subCat ?? _cat);
   }
@@ -4894,7 +4932,7 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
         Navigator.pop(context);
         widget.onPick(it);
       },
-      onLongPress: () => _exportLibTile(m),
+      onLongPress: () => _libTileActions(m),
     );
   }
 
@@ -4906,6 +4944,26 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
     } catch (e) {
       _snack(t('export_failed_reason', args: [_errText(e)]));
     }
+  }
+
+  /// 长按用户模型 tile → 操作面板（导出 JSON / 删除 / 取消），挂 root nav。
+  /// 面板里的「导出」走 [_exportLibTile]（原导出逻辑不动）。
+  Future<void> _libTileActions(LibModel m) async {
+    // 同导入流程：先锚 root nav，sheet 被回收时结果也不会丢。
+    final nav = Navigator.of(context, rootNavigator: true);
+    await _showLibTileActions(
+      nav,
+      m,
+      onExport: _exportLibTile,
+      libStore: widget.libStore,
+      onDeleted: _afterLibDeleted,
+    );
+  }
+
+  /// 删除成功后：刷新本 sheet 列表 + 编辑器级 2D 剪影/名字缓存。
+  Future<void> _afterLibDeleted() async {
+    await _reloadLibs();
+    widget.onLibsChanged?.call();
   }
 
   /// 固定 tile：导入外部 .obj / 单模型 JSON（每个分类下都出现，不随 chip 消失）。
@@ -5438,6 +5496,338 @@ void _rootSnack(NavigatorState nav, String m) {
   messenger.showSnackBar(SnackBar(content: Text(m)));
 }
 
+/// 覆盖确认框：同 id 模型已在库里，问用户是否原地覆盖。
+/// 挂在 **root nav**（nav.push + DialogRoute），不用 showDialog：
+/// root nav 自身 context 没有 Navigator 祖先，showDialog 会失败。
+class _ConfirmOverwriteDialog extends StatelessWidget {
+  final String message;
+
+  const _ConfirmOverwriteDialog({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: JiajiaColors.surface,
+      title: Text(
+        t('model_exists_title'),
+        style: const TextStyle(color: JiajiaColors.text1, fontSize: 16),
+      ),
+      content: Text(
+        message,
+        style: const TextStyle(color: JiajiaColors.text2, fontSize: 13),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(t('cancel'),
+              style: const TextStyle(color: JiajiaColors.text2)),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(
+            t('overwrite'),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 覆盖确认框（root nav）→ `Future<bool>`：true=覆盖，false/null=取消。
+/// [nav] 必须是 root NavigatorState（导入流程在开文件选择器前捕获的）。
+Future<bool> _askOverwrite(
+  NavigatorState nav, {
+  required String message,
+}) async {
+  if (!nav.mounted) return false;
+  final r = await nav.push<bool>(
+    DialogRoute<bool>(
+      context: nav.context,
+      builder: (_) => _ConfirmOverwriteDialog(message: message),
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(nav.context).modalBarrierDismissLabel,
+      barrierColor: Colors.black54,
+      useSafeArea: true,
+    ),
+  );
+  return r ?? false;
+}
+
+/// 统计所有已存户型里引用库模型 [libId] 的平面 item 数（删除确认框正文用）。
+///
+/// 逐文件读 plans/*.json（[PlanStore.listFiles] 只给原始文件，解析放在这里，
+/// 单个文件读/解析失败 → 跳过不抛：一个坏户型不能让删除功能不可用）；
+/// [current]（当前正在编辑的户型）也计入，且同名已存文件被排除 → 同一户型不双计。
+/// 存储不可用（单测无 path_provider）→ 只数 [current]。
+Future<int> countLibRefsAcrossSavedPlans(
+  PlanStore store,
+  String libId, {
+  FloorPlan? current,
+}) async {
+  var refs = current == null ? 0 : countLibRefsInPlans([current], libId);
+  try {
+    final exclude = current?.name;
+    for (final f in await store.listFiles()) {
+      FloorPlan? p;
+      try {
+        p = FloorPlan.fromJsonString(await f.readAsString());
+      } catch (_) {
+        p = null; // 单个文件读/解析失败 → 跳过，不影响其余文件
+      }
+      if (p == null) continue;
+      if (exclude != null && p.name == exclude) continue;
+      refs += countLibRefsInPlans([p], libId);
+    }
+  } catch (_) {
+    // path_provider 不可用（单测）/ 目录读不了 → 保留已数到的数量
+  }
+  return refs;
+}
+
+/// 长按用户模型 tile → 操作面板（导出 JSON / 删除 / 取消）。
+///
+/// 面板挂在 **root nav**（nav.push + DialogRoute），不用 showDialog：
+/// root nav 自身 context 没有 Navigator 祖先，showDialog 会失败。
+/// 面板关掉后：导出 → 调调用方原来的导出逻辑；删除 → [_deleteLib]；取消 → 什么都不做。
+Future<void> _showLibTileActions(
+  NavigatorState nav,
+  LibModel m, {
+  required Future<void> Function(LibModel) onExport,
+  required LibModelsStore libStore,
+  required Future<void> Function() onDeleted,
+}) async {
+  if (!nav.mounted) return;
+  final r = await nav.push<String>(
+    DialogRoute<String>(
+      context: nav.context,
+      builder: (_) => _LibTileActionsDialog(model: m),
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(nav.context).modalBarrierDismissLabel,
+      barrierColor: Colors.black54,
+      useSafeArea: true,
+    ),
+  );
+  switch (r) {
+    case 'export':
+      await onExport(m);
+    case 'delete':
+      await _deleteLib(nav, m, libStore: libStore, onDeleted: onDeleted);
+    default:
+      // 取消 / 点屏障关掉 → 什么都不做
+      break;
+  }
+}
+
+/// 删除用户模型：数引用 → root nav 确认框 → remove + forget 名字缓存 →
+/// 调用方刷新 sheet 列表与编辑器级缓存 → root 提示「已删除」。
+///
+/// 只删库条目，**不动平面里的 item**：3D 端已有兜底（lib 找不到 → 占位盒 +
+/// 名字 sprite），2D 端的名字靠 [LibModelsStore.forget] 清缓存后回退「库模型」。
+Future<void> _deleteLib(
+  NavigatorState nav,
+  LibModel m, {
+  required LibModelsStore libStore,
+  required Future<void> Function() onDeleted,
+}) async {
+  if (!nav.mounted) return;
+  // ① 引用计数（异步，不阻塞 UI）：当前编辑的户型 + 所有已存户型。
+  FloorPlan? current;
+  try {
+    // Riverpod 3 没有 context.read → 走 containerOf（没有 ProviderScope 祖先会抛，
+    // 捕获后只数已存户型）。
+    current = ProviderScope.containerOf(nav.context).read(editorDocProvider).plan;
+  } catch (_) {
+    current = null;
+  }
+  var refs = 0;
+  try {
+    refs = await countLibRefsAcrossSavedPlans(
+      PlanStore(),
+      m.id,
+      current: current,
+    );
+  } catch (_) {
+    refs = 0; // 数不出来 → 走「无法恢复」文案，不拦删除
+  }
+  // ② 确认框（root nav + DialogRoute，同第 1 轮 _askOverwrite 的写法）：
+  //    正文按引用数分两种，标题点名（名字 + id）。
+  final body = refs > 0
+      ? t('lib_delete_refs_confirm', args: [refs])
+      : t('lib_delete_confirm');
+  final ok = await _askDeleteLib(
+    nav,
+    name: m.name,
+    id: m.id,
+    message: body,
+  );
+  if (!ok) return; // 取消 → 什么都不做
+  // ③ 真删：库条目 + 名字缓存；平面里的 item 保留（渲染退化成占位框）。
+  try {
+    await libStore.remove(m.id);
+  } catch (_) {
+    return;
+  }
+  LibModelsStore.forget(m.id);
+  await onDeleted();
+  _rootSnack(nav, t('lib_deleted'));
+}
+
+/// 删除确认框（root nav）→ `Future<bool>`：true=确认删除，false/null=取消。
+/// [nav] 必须是 root NavigatorState（三个 sheet 在长按时就锚好了）。
+Future<bool> _askDeleteLib(
+  NavigatorState nav, {
+  required String name,
+  required String id,
+  required String message,
+}) async {
+  if (!nav.mounted) return false;
+  final r = await nav.push<bool>(
+    DialogRoute<bool>(
+      context: nav.context,
+      builder: (_) =>
+          _ConfirmDeleteDialog(name: name, id: id, message: message),
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(nav.context).modalBarrierDismissLabel,
+      barrierColor: Colors.black54,
+      useSafeArea: true,
+    ),
+  );
+  return r ?? false;
+}
+
+/// 用户模型 tile 的操作面板：导出 JSON / 删除 / 取消（root nav + DialogRoute）。
+class _LibTileActionsDialog extends StatelessWidget {
+  final LibModel model;
+
+  const _LibTileActionsDialog({required this.model});
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: JiajiaColors.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              model.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: JiajiaColors.text1,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextButton.icon(
+              key: const ValueKey('lib_action_export'),
+              onPressed: () => Navigator.pop(context, 'export'),
+              icon: const Icon(
+                Icons.save_alt,
+                size: 16,
+                color: JiajiaColors.accent,
+              ),
+              label: Text(
+                t('lib_export_json'),
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+            TextButton.icon(
+              key: const ValueKey('lib_action_delete'),
+              onPressed: () => Navigator.pop(context, 'delete'),
+              icon: const Icon(
+                Icons.delete_outline,
+                size: 16,
+                color: Color(0xFFE57373),
+              ),
+              label: Text(
+                t('delete'),
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Color(0xFFE57373),
+                ),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('lib_action_cancel'),
+              onPressed: () => Navigator.pop(context, 'cancel'),
+              child: Text(
+                t('cancel'),
+                style: const TextStyle(fontSize: 14, color: JiajiaColors.text2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 删除确认框：点名（名字 + id）+ 正文（按引用数分两种）；root nav + DialogRoute。
+class _ConfirmDeleteDialog extends StatelessWidget {
+  final String name;
+  final String id;
+  final String message;
+
+  const _ConfirmDeleteDialog({
+    required this.name,
+    required this.id,
+    required this.message,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: JiajiaColors.surface,
+      title: Text(
+        t('lib_delete_title'),
+        style: const TextStyle(color: JiajiaColors.text1, fontSize: 16),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            t('lib_delete_target', args: [name, id]),
+            style: const TextStyle(
+              color: JiajiaColors.text1,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            message,
+            style: const TextStyle(color: JiajiaColors.text2, fontSize: 13),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('lib_delete_confirm_cancel'),
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(
+            t('cancel'),
+            style: const TextStyle(color: JiajiaColors.text2),
+          ),
+        ),
+        FilledButton(
+          key: const ValueKey('lib_delete_confirm_ok'),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(
+            t('delete'),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 导入结果 → 屏上文案（三处调用点共用；null = 用户已取消，流程内已提示过）。
 String _importResultText(_ModelImportOutcome out) {
   switch (out.status) {
@@ -5445,12 +5835,14 @@ String _importResultText(_ModelImportOutcome out) {
       return t('imported_named_quoted', args: [out.model?.name ?? '']);
     case ModelImportStatus.duplicate:
       return t('already_in_lib', args: [out.model?.name ?? '']);
+    case ModelImportStatus.overwritten:
+      return t('overwrite_done');
     case ModelImportStatus.rejected:
       return out.message ?? t('import_failed');
   }
 }
 
-enum ModelImportStatus { added, duplicate, rejected }
+enum ModelImportStatus { added, duplicate, rejected, overwritten }
 
 class _ModelImportOutcome {
   final ModelImportStatus status;
@@ -5535,8 +5927,47 @@ Future<_ModelImportOutcome?> _runModelImportFlow({
             'model-import($tag): duplicate name=${r.model?.name ?? ''} '
             'id=${r.model?.id ?? ''}',
           );
+          // 同 id 已在库里：问用户是否原地覆盖（root nav，不用 sheet context：
+          // 系统文件选择器期间 sheet 可能已被回收，sheet 的 context 已 dispose）。
+          final ok = await _askOverwrite(
+            nav,
+            message: t('overwrite_same_id_ask'),
+          );
+          if (!ok) {
+            bootLog.line('model-import($tag): overwrite cancelled');
+            return _ModelImportOutcome(
+              ModelImportStatus.duplicate,
+              model: r.model,
+            );
+          }
+          // 确认覆盖：真正写库（id 不变 → 平面里的既有引用自动指向新几何）。
+          final r2 = await SingleModelImporter.add(
+            store,
+            item.retarget(cat: cat, subCat: subCat),
+            overwrite: true,
+          );
+          if (r2.status == SingleImportStatus.overwritten) {
+            bootLog.line(
+              'model-import($tag): overwritten name=${r2.model?.name ?? ''} '
+              'id=${r2.model?.id ?? ''}',
+            );
+            return _ModelImportOutcome(
+              ModelImportStatus.overwritten,
+              model: r2.model,
+            );
+          }
+          // 覆盖没成功（闸/异常）→ 维持原来的 duplicate 结果，不假装覆盖了。
+          bootLog.error(
+            'model-import($tag): overwrite failed status=${r2.status.name}',
+          );
           return _ModelImportOutcome(
             ModelImportStatus.duplicate,
+            model: r.model,
+          );
+        case SingleImportStatus.overwritten:
+          // 首次调用不会走到（overwrite 默认 false），兜底成 added。
+          return _ModelImportOutcome(
+            ModelImportStatus.overwritten,
             model: r.model,
           );
         case SingleImportStatus.rejected:
@@ -5833,6 +6264,9 @@ class _ModelMenuSheet extends StatefulWidget {
   final ValueChanged<LibModel> onPickLib;
   final VoidCallback onBack;
 
+  /// 模型库变了（导入/覆盖）→ 编辑器级 2D 剪影/名字缓存重读。
+  final VoidCallback? onLibsChanged;
+
   const _ModelMenuSheet({
     required this.cat,
     required this.items,
@@ -5841,6 +6275,7 @@ class _ModelMenuSheet extends StatefulWidget {
     required this.onPickLib,
     required this.onBack,
     this.subCat,
+    this.onLibsChanged,
   });
 
   @override
@@ -5897,8 +6332,14 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
     if (mounted) setState(() => _busy = false);
     // 结果提示走 root messenger：不依赖 sheet 的 mounted。
     if (out != null) _rootSnack(nav, _importResultText(out));
-    if (out == null || out.status != ModelImportStatus.added || !mounted) return;
+    if (out == null || !mounted) return;
+    if (out.status != ModelImportStatus.added &&
+        out.status != ModelImportStatus.overwritten) {
+      return;
+    }
     await _reload();
+    // 编辑器级 2D 缓存（剪影/名字）也要重读：覆盖后旧剪影必须换掉。
+    widget.onLibsChanged?.call();
   }
 
   Future<void> _exportSpec(ModelSpec m) async {
@@ -5924,6 +6365,26 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
     } catch (e) {
       _snackOf(context, t('export_failed_reason', args: [_shortErr(e)]));
     }
+  }
+
+  /// 长按用户模型 tile → 操作面板（导出 JSON / 删除 / 取消），挂 root nav。
+  /// 面板里的「导出」走 [_exportLibTile]（原导出逻辑不动）。
+  Future<void> _libTileActions(LibModel m) async {
+    // 同导入流程：先锚 root nav，sheet 被回收时结果也不会丢。
+    final nav = Navigator.of(context, rootNavigator: true);
+    await _showLibTileActions(
+      nav,
+      m,
+      onExport: _exportLibTile,
+      libStore: widget.libStore,
+      onDeleted: _afterLibDeleted,
+    );
+  }
+
+  /// 删除成功后：刷新本 sheet 列表 + 编辑器级 2D 剪影/名字缓存。
+  Future<void> _afterLibDeleted() async {
+    await _reload();
+    widget.onLibsChanged?.call();
   }
 
   @override
@@ -6022,7 +6483,7 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
                   Navigator.pop(context);
                   widget.onPickLib(m);
                 },
-                onLongPress: () => _exportLibTile(m),
+                onLongPress: () => _libTileActions(m),
               );
             },
           ),
@@ -6060,10 +6521,14 @@ class _UserAssetsSheet extends StatefulWidget {
   final ValueChanged<LibModel> onPick;
   final VoidCallback onBack;
 
+  /// 模型库变了（导入/覆盖）→ 编辑器级 2D 剪影/名字缓存重读。
+  final VoidCallback? onLibsChanged;
+
   const _UserAssetsSheet({
     required this.libStore,
     required this.onPick,
     required this.onBack,
+    this.onLibsChanged,
   });
 
   @override
@@ -6119,8 +6584,14 @@ class _UserAssetsSheetState extends State<_UserAssetsSheet> {
     if (mounted) setState(() => _busy = false);
     // 结果提示走 root messenger：不依赖 sheet 的 mounted。
     if (out != null) _rootSnack(nav, _importResultText(out));
-    if (out == null || out.status != ModelImportStatus.added || !mounted) return;
+    if (out == null || !mounted) return;
+    if (out.status != ModelImportStatus.added &&
+        out.status != ModelImportStatus.overwritten) {
+      return;
+    }
     await _reload();
+    // 编辑器级 2D 缓存（剪影/名字）也要重读：覆盖后旧剪影必须换掉。
+    widget.onLibsChanged?.call();
   }
 
   Future<void> _export(LibModel m) async {
@@ -6131,6 +6602,26 @@ class _UserAssetsSheetState extends State<_UserAssetsSheet> {
     } catch (e) {
       _snackOf(context, t('export_failed_reason', args: [_shortErr(e)]));
     }
+  }
+
+  /// 长按用户模型 tile → 操作面板（导出 JSON / 删除 / 取消），挂 root nav。
+  /// 面板里的「导出」走 [_export]（原导出逻辑不动）。
+  Future<void> _libTileActions(LibModel m) async {
+    // 同导入流程：先锚 root nav，sheet 被回收时结果也不会丢。
+    final nav = Navigator.of(context, rootNavigator: true);
+    await _showLibTileActions(
+      nav,
+      m,
+      onExport: _export,
+      libStore: widget.libStore,
+      onDeleted: _afterLibDeleted,
+    );
+  }
+
+  /// 删除成功后：刷新本 sheet 列表 + 编辑器级 2D 剪影/名字缓存。
+  Future<void> _afterLibDeleted() async {
+    await _reload();
+    widget.onLibsChanged?.call();
   }
 
   @override
@@ -6201,7 +6692,7 @@ class _UserAssetsSheetState extends State<_UserAssetsSheet> {
                   Navigator.pop(context);
                   widget.onPick(m);
                 },
-                onLongPress: () => _export(m),
+                onLongPress: () => _libTileActions(m),
               );
             },
           ),

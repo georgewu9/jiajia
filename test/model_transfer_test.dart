@@ -186,6 +186,62 @@ void main() {
       expect((await store.load()).length, 1);
     });
 
+    test('覆盖导入（v0.2.5）：overwrite=true 原地覆盖同 id；默认仍 duplicate', () async {
+      final docs = await tmp();
+      final store = LibModelsStore(root: docs);
+      final oldItem = ModelTransferItem(
+        id: 'u_same',
+        name: '旧桌',
+        cat: '家具',
+        subCat: '书房',
+        wmm: 1000,
+        dmm: 600,
+        hmm: 1000,
+        color: 0x111111,
+        objText: objTri,
+      );
+      final newItem = ModelTransferItem(
+        id: 'u_same',
+        name: '新桌',
+        cat: '家具',
+        subCat: '书房',
+        wmm: 2000,
+        dmm: 1000,
+        hmm: 900,
+        color: 0x222222,
+        objText: objQuad,
+      );
+
+      // 首次入库
+      final r0 = await SingleModelImporter.add(store, oldItem);
+      expect(r0.status, SingleImportStatus.added);
+
+      // overwrite=false（默认）→ duplicate，且库内几何不动
+      final dup = await SingleModelImporter.add(store, newItem);
+      expect(dup.status, SingleImportStatus.duplicate);
+      final untouched = (await store.load()).single;
+      expect(untouched.objText, objTri);
+      expect(untouched.name, '旧桌');
+      expect(untouched.wM, closeTo(1.0, 1e-9));
+
+      // overwrite=true → overwritten，库内换成新几何，id 不变、条数不变
+      final ov = await SingleModelImporter.add(store, newItem, overwrite: true);
+      expect(ov.status, SingleImportStatus.overwritten);
+      expect(ov.model?.id, 'u_same');
+      final back = await store.load();
+      expect(back.length, 1);
+      final m = back.single;
+      expect(m.id, 'u_same'); // id 不变 → 平面里的引用自动指向新几何
+      expect(m.objText, objQuad);
+      expect(m.name, '新桌');
+      expect(m.wM, closeTo(2.0, 1e-9));
+      expect(m.dM, closeTo(1.0, 1e-9));
+      expect(m.hM, closeTo(0.9, 1e-9));
+      expect(m.color, 0x222222);
+      // 2D 名字缓存不留旧名
+      expect(LibModelsStore.nameOf('u_same'), '新桌');
+    });
+
     test('程序化件（无 OBJ）→ 占位盒，仍能过闸并渲染', () async {
       final spec = ModelItems.byId('fangzhu')!; // 方柱：无 modelId
       final item = await ModelExport.forSpec(
@@ -287,6 +343,35 @@ void main() {
       expect(r2.added, 0);
       expect(r2.skipped, 3);
       expect((await store.load()).length, 3);
+    });
+
+    test('批量覆盖（v0.2.5）：overwriteExisting=true 原地覆盖并计数', () async {
+      final docs = await tmp();
+      final store = LibModelsStore(root: docs);
+      await store.save([
+        mk('u_a', '旧A', '家具', obj: objTri),
+        mk('u_b', '旧B', '家具', obj: objTri),
+      ]);
+      final incoming = [
+        mk('u_a', '新A', '家具', obj: objQuad),
+        mk('u_c', '新C', '家具', obj: objTri),
+      ];
+      // 默认 → u_a 跳过、u_c 新增
+      final r0 = await UserModelMerger.merge(store, incoming);
+      expect(r0.overwritten, 0);
+      expect(r0.added, 1);
+      expect(r0.skipped, 1);
+
+      // 覆盖 → u_a / u_c 都原地替换（id 不变、位置不变）
+      final r = await UserModelMerger.merge(store, incoming, overwriteExisting: true);
+      expect(r.overwritten, 2);
+      expect(r.added, 0);
+      expect(r.skipped, 0);
+      final back = await store.load();
+      final a = back.firstWhere((m) => m.id == 'u_a');
+      expect(a.objText, objQuad);
+      expect(a.name, '新A');
+      expect(back.map((m) => m.id), ['u_a', 'u_b', 'u_c']);
     });
 
     test('解析宽容：缺 libId/objText 的条目跳过并计数，其余照常入库', () {

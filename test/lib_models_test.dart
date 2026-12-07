@@ -123,6 +123,96 @@ void main() {
     expect(r.models.map((m) => m.name), containsAll(['椅子', '椅子(1)', '床']));
   });
 
+  test('merge overwriteExisting=true：同 id 原地替换（id/位置/长度不变）', () {
+    final existing = [
+      mk('id1', '椅子', '卧室', obj: objTri, w: 1.0, d: 0.6, h: 1.0),
+      mk('id2', '桌子', '卧室'),
+      mk('id3', '床', '卧室'),
+    ];
+    final incoming = [
+      mk(
+        'id1',
+        '椅子',
+        '卧室',
+        obj: objQuad,
+        w: 2.0,
+        d: 1.0,
+        h: 0.9,
+      ),
+    ];
+    final r = LibModelsStore.merge(existing, incoming, overwriteExisting: true);
+    expect(r.overwritten, 1);
+    expect(r.added, 0);
+    expect(r.skipped, 0);
+    // 长度不变、位置不变（id1 仍在第 0 位）
+    expect(r.models.length, 3);
+    expect(r.models.map((m) => m.id), ['id1', 'id2', 'id3']);
+    final m = r.models.first;
+    expect(m.id, 'id1');
+    expect(m.objText, objQuad); // 几何换成新的
+    expect(m.wM, closeTo(2.0, 1e-9));
+    expect(m.dM, closeTo(1.0, 1e-9));
+    expect(m.hM, closeTo(0.9, 1e-9));
+    // 轮廓重算（incoming 没带 sil → 用新几何现算）
+    expect(m.sil, isNotNull);
+  });
+
+  test('merge overwriteExisting=true：被替换的自己不算重名冲突（不加 (1)）', () {
+    final existing = [mk('id1', '置物架', '书房')];
+    final incoming = [mk('id1', '置物架', '书房', obj: objQuad)];
+    final r = LibModelsStore.merge(existing, incoming, overwriteExisting: true);
+    expect(r.overwritten, 1);
+    expect(r.models.length, 1);
+    expect(r.models.single.name, '置物架'); // 不是「置物架(1)」
+  });
+
+  test('merge overwriteExisting=true：另一个不同 id 的同名条目仍加 (1)', () {
+    // 覆盖 id1 时新名字与 **另一个 id**（id2）撞名 → 走 uniqueName → 加 (1)
+    final existing = [
+      mk('id1', '椅子', '卧室'),
+      mk('id2', '桌子', '卧室'),
+    ];
+    final incoming = [mk('id1', '桌子', '卧室', obj: objQuad)];
+    final r = LibModelsStore.merge(existing, incoming, overwriteExisting: true);
+    expect(r.overwritten, 1);
+    expect(r.models.length, 2);
+    expect(r.models.firstWhere((m) => m.id == 'id1').name, '桌子(1)');
+    expect(r.models.firstWhere((m) => m.id == 'id2').name, '桌子');
+  });
+
+  test('merge overwriteExisting=true：新 id（不同 id）同名也照旧加 (1)', () {
+    final existing = [mk('id1', '置物架', '书房')];
+    final incoming = [
+      mk('id1', '置物架', '书房', obj: objQuad), // 覆盖（自己不算冲突）
+      mk('id2', '置物架', '书房', obj: objTri), // 新增（撞 id1 的名字 → (1)）
+    ];
+    final r = LibModelsStore.merge(existing, incoming, overwriteExisting: true);
+    expect(r.overwritten, 1);
+    expect(r.added, 1);
+    expect(r.models.length, 2);
+    expect(r.models.firstWhere((m) => m.id == 'id1').name, '置物架');
+    expect(r.models.firstWhere((m) => m.id == 'id2').name, '置物架(1)');
+  });
+
+  test('merge overwriteExisting=false（默认）：id 重复仍跳过，行为不变', () {
+    final existing = [mk('id1', '椅子', '卧室', obj: objTri)];
+    final incoming = [mk('id1', '椅子', '卧室', obj: objQuad)];
+    final r = LibModelsStore.merge(existing, incoming);
+    expect(r.overwritten, 0);
+    expect(r.added, 0);
+    expect(r.skipped, 1);
+    expect(r.models.length, 1);
+    // 库里的几何没被动过
+    expect(r.models.single.objText, objTri);
+  });
+
+  test('forget：清掉某个 id 的名字缓存（覆盖后旧名不残留）', () {
+    LibModelsStore.remember([mk('forget1', '旧名', '卧室')]);
+    expect(LibModelsStore.nameOf('forget1'), '旧名');
+    LibModelsStore.forget('forget1');
+    expect(LibModelsStore.nameOf('forget1'), isNull);
+  });
+
   test('导出/导入信封：type 校验 + 逐条 schema + 尺寸 bbox 兜底', () {
     final models = [
       mk('id1', '椅子', '卧室', obj: objQuad, w: 2, d: 1, h: 0.9),
