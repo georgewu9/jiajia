@@ -174,6 +174,30 @@ void main() {
     expect(tester.takeException(), isNull, reason: '英文物品编辑框不应溢出');
   });
 
+  // v0.2.6：删除确认框的引用计数口径 = 引用**位置数**（不是户型数）→ 文案钉住。
+  group('删除确认文案口径（引用数=位置数）', () {
+    test('zh：用「处」不用「个平面」', () {
+      final s = t('lib_delete_refs_confirm', args: [3]);
+      expect(s, contains('处'));
+      expect(s, contains('3'));
+      expect(s, isNot(contains('个平面')));
+    });
+
+    test('en：place(s) 口径', () {
+      final s = t('lib_delete_refs_confirm', lang: 'en', args: [3]);
+      expect(s, contains('3 place(s)'));
+      expect(s, isNot(contains('plan')));
+    });
+
+    test('新词条齐全（删除失败 / 统计引用中）', () {
+      expect(t('lib_delete_failed', args: ['磁盘错误']), '删除失败：磁盘错误');
+      expect(t('lib_delete_failed', lang: 'en', args: ['disk error']),
+          'Delete failed: disk error');
+      expect(t('lib_counting_refs'), '正在统计引用…');
+      expect(t('lib_counting_refs', lang: 'en'), 'Counting references…');
+    });
+  });
+
   testWidgets('语言落盘：切换后写入 shared_preferences，重启 load 能恢复', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final container = ProviderContainer();

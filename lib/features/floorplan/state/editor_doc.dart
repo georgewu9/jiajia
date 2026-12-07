@@ -189,20 +189,31 @@ class PlanStore {
   }
 
   /// 已存户型列表（按保存时间新→旧）。环境不支持（如单测）→ 空表。
+  ///
+  /// v0.2.6：**逐文件容错**。旧实现整个 for 循环包在一个 try 里，某个坏户型
+  /// 文件（写盘截断 / 手工改坏）jsonDecode 抛异常 → 外层 catch 吞掉 → 坏文件
+  /// 之后的户型**整段不显示**（用户「我的户型」凭空少几条，无任何提示）。
+  /// 现在每个文件单独 try/catch：读失败或解析失败 → 跳过该文件继续下一个。
+  /// 外层 try/catch 保留：目录不可读 / path_provider 不可用 → 空表。
   Future<List<PlanEntry>> list() async {
     final out = <PlanEntry>[];
     try {
       final dir = await _dir();
       for (final f in dir.listSync().whereType<File>()) {
         if (!f.path.endsWith('.json')) continue;
-        final j = FloorPlan.fromJsonString(f.readAsStringSync());
-        final st = f.statSync();
-        out.add(PlanEntry(
-          name: j.name,
-          path: f.path,
-          sizeBytes: st.size,
-          mtime: st.modified,
-        ));
+        try {
+          final j = FloorPlan.fromJsonString(f.readAsStringSync());
+          final st = f.statSync();
+          out.add(PlanEntry(
+            name: j.name,
+            path: f.path,
+            sizeBytes: st.size,
+            mtime: st.modified,
+          ));
+        } catch (_) {
+          // 坏文件（读失败 / JSON 解析失败）→ 跳过这一条，其余照常列出。
+          continue;
+        }
       }
       out.sort((a, b) => b.mtime.compareTo(a.mtime));
     } catch (_) {

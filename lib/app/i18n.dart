@@ -556,10 +556,17 @@ const Map<String, L10nEntry> kStrings = {
     en: 'This cannot be undone. Delete anyway?',
   ),
   'lib_delete_refs_confirm': (
-    zh: '已被 {0} 个平面引用，删除后这些位置将显示为占位框，确定删除？',
-    en: 'Referenced by {0} plan position(s). After deletion those positions show a placeholder box. Delete anyway?',
+    // 口径：refs = 引用该 lib 的**平面 item 位置总数**（不是户型个数）。
+    // 同一个户型摆 3 个同一模型 → 1 个户型、3 个位置 → 文案说「3 处」。
+    zh: '已被 {0} 处引用，删除后这些位置将显示为占位框，确定删除？',
+    en:
+        'Referenced in {0} place(s). After deletion those positions show a placeholder box. Delete anyway?',
   ),
   'lib_deleted': (zh: '已删除', en: 'Deleted'),
+  // v0.2.6：删除失败不再静默（用户点了删除什么都没发生 → 明确报错）
+  'lib_delete_failed': (zh: '删除失败：{0}', en: 'Delete failed: {0}'),
+  // v0.2.6：跨户型统计引用有 IO 停顿，先给个进度提示
+  'lib_counting_refs': (zh: '正在统计引用…', en: 'Counting references…'),
   'import_failed': (zh: '导入失败', en: 'Import failed'),
   'importing_file': (zh: '正在导入「{0}」…', en: 'Importing "{0}"…'),
   'read_file_failed': (zh: '读取文件失败：{0}', en: 'Failed to read the file: {0}'),

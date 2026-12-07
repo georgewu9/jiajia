@@ -5488,12 +5488,14 @@ void _snackOf(BuildContext context, String m) {
 /// 就有效，sheet 生死无关。
 ///
 /// [nav] 已销毁（连页面都没了）→ 屏幕无处可画，静默跳过；结果仍有 bootLog 行。
-void _rootSnack(NavigatorState nav, String m) {
+/// [duration] 给「正在统计…」这类瞬时进度用；默认 4 秒（同 SnackBar 默认）。
+void _rootSnack(NavigatorState nav, String m,
+    {Duration duration = const Duration(seconds: 4)}) {
   if (!nav.mounted) return;
   final messenger = ScaffoldMessenger.maybeOf(nav.context);
   if (messenger == null) return;
   messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(SnackBar(content: Text(m)));
+  messenger.showSnackBar(SnackBar(content: Text(m), duration: duration));
 }
 
 /// 覆盖确认框：同 id 模型已在库里，问用户是否原地覆盖。
@@ -5641,6 +5643,10 @@ Future<void> _deleteLib(
     current = null;
   }
   var refs = 0;
+  // 进度提示（v0.2.6）：跨户型统计要逐个解析 plans/*.json，户型多时有停顿，
+  // 没有提示用户会以为「点了删除没反应」。扫描完确认框照旧弹出。
+  _rootSnack(nav, t('lib_counting_refs'),
+      duration: const Duration(seconds: 2));
   try {
     refs = await countLibRefsAcrossSavedPlans(
       PlanStore(),
@@ -5665,7 +5671,10 @@ Future<void> _deleteLib(
   // ③ 真删：库条目 + 名字缓存；平面里的 item 保留（渲染退化成占位框）。
   try {
     await libStore.remove(m.id);
-  } catch (_) {
+  } catch (e) {
+    // v0.2.6：不再静默 return —— 删失败必须让用户看见（原来「点了删除什么
+    // 都没发生」）。走 root messenger（sheet 可能已被关掉）。
+    _rootSnack(nav, t('lib_delete_failed', args: [_shortErr(e)]));
     return;
   }
   LibModelsStore.forget(m.id);
