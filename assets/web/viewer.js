@@ -2,7 +2,8 @@
  * 数据契约（Dart FloorPlan.toJsonString()）:
  * { name, walls:[{id,ax,ay,bx,by,t,h}], openings:[{id,wall,kind,off,w,sill}],
  *   items:[{id,kind,x,y,rot,model?,lib?,sw?,sd?,sh?,el?,off?}],
- *   libs:[{id,n,obj,w,d,h,c}] }   // libs 只含本户型 kind=lib 引用到的库模型
+ *   libs:[{id,n,obj,w,d,h,c,v?,mc?,mcv?}] } // libs 只含本户型 kind=lib 引用到的库模型
+ *          v=几何版本短哈希；mc=按 usemtl 分组的分色表；mcv=颜色版本短哈希
  * 桥：window.dart.postMessage(JSON.stringify({type,...}))
  *     Dart 调 window.jiajia.setPlan(jsonStr[, lang]) / .setMode('top'|'orbit'|'first')
  *          / .setLang('zh'|'en')
@@ -720,11 +721,18 @@
   function libGeometry(lib) {
     // 缓存键带几何版本号 v（objText 的短哈希）：同 id 同尺寸但换了 OBJ 时，
     // 版本变 → 不再命中旧缓存，3D 立刻换成新几何（旧载荷没有 v → 兜底空串）。
-    var key = lib.id + '|' + lib.w + '|' + lib.d + '|' + lib.h + '|' + (lib.v || '');
+    // v0.2.7：末尾再拼一段颜色版本 mcv（主色 + 分色表的短哈希）—— v 只哈希
+    // 几何，改色不改几何时会命中旧缓存 ⇒ 颜色不变（实测复现）。mcv 变了 key
+    // 就变 ⇒ 改色后 3D 立刻换色；旧载荷没有 mcv → 拼空串，key 与今天逐字符
+    // 相同（零回归）。
+    var key = lib.id + '|' + lib.w + '|' + lib.d + '|' + lib.h + '|' + (lib.v || '') +
+              (lib.mcv ? '|' + lib.mcv : '');
     if (libCache[key]) return libCache[key];
     if (!lib.obj) return null;
     var parsed = parseOBJ(lib.obj);
     var color = (typeof lib.c === 'number') ? lib.c : 0x8f8f8f;
+    // v0.2.7：按 usemtl 分组的分色表（组名 → 颜色）。组名不在表里 ⇒ 回落主色。
+    var lmc = lib.mc || {};
     var meshes = [];
     for (var i = 0; i < parsed.mats.length; i++) {
       var matName = parsed.mats[i];
@@ -739,8 +747,12 @@
       }
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.computeVertexNormals();
-      meshes.push(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-        color: color, side: THREE.DoubleSide })));
+      // 每个 usemtl 组一个材质：mc 里有该组用自己的色，否则用条目主色。
+      var mcol = (lmc[matName] != null) ? parseHexColor(lmc[matName], color) : color;
+      var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: mcol, side: THREE.DoubleSide }));
+      mesh.userData.mat = matName; // 调试探针按组读实际材质色用
+      meshes.push(mesh);
     }
     if (!meshes.length) return null;
     var inner = new THREE.Group();
@@ -1073,7 +1085,9 @@
             var sz = (sd != null && lib.d) ? sd / lib.d : 1;
             var sy = (sh != null && lib.h) ? sh / lib.h : (sx + sz) / 2;
             inst.scale.set(sx, sy, sz);
-            inst.position.set(i.x, i.el || 0, i.y);
+            // v0.2.7：导入件的离地高度（items[].off，单位 mm → 米）也要算进去，
+            // 否则实模落地而占位盒悬空（两处分支都要补，缺一就高度不一致）。
+            inst.position.set(i.x, (i.el || 0) + liftM, i.y);
             inst.rotation.y = -((i.rot || 0) * Math.PI / 180);
             inst.userData = { id: i.id, kind: i.kind, lib: lib.id,
                               placeholder: false };
@@ -1095,7 +1109,7 @@
         var lbl = makeLabel((lib && lib.n) || t('lib_default'));
         lbl.position.set(0, lbh + 0.22, 0);
         grp.add(lbl);
-        grp.position.set(i.x, i.el || 0, i.y);
+        grp.position.set(i.x, (i.el || 0) + liftM, i.y);
         grp.rotation.y = -((i.rot || 0) * Math.PI / 180);
         grp.userData = { id: i.id, kind: i.kind,
                          lib: lib ? lib.id : (i.lib || null),
@@ -1312,6 +1326,23 @@
           // v0.1.37：底面世界坐标（离地高度断言用：awning 应 ≈1.5）
           min: [+box.min.x.toFixed(3), +box.min.y.toFixed(3),
                 +box.min.z.toFixed(3)] });
+      });
+      return out;
+    },
+    // v0.2.7：调试探针：按 item id 读库模型各分件（usemtl 组）的实际材质色。
+    // 返回 [{mat, hex}]（mat = usemtl 组名，hex = 0xRRGGBB）；无 id → 全部。
+    // 自动化验证用；不改变 UI（debugItems 的字段结构不动，避免影响既有探针）。
+    debugItemMaterials: function (id) {
+      var out = [];
+      root.children.forEach(function (o) {
+        if (!o.userData || !o.userData.id) return;
+        if (id && o.userData.id !== id) return;
+        o.traverse(function (c) {
+          if (!c.isMesh || !c.material || !c.material.color) return;
+          out.push({ id: o.userData.id,
+            mat: (c.userData && c.userData.mat) || null,
+            hex: c.material.color.getHex() });
+        });
       });
       return out;
     },

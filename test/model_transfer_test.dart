@@ -492,4 +492,202 @@ void main() {
       expect(payload.single['c'], 0xFF00A88F);
     });
   });
+
+  group('v0.2.7：导入侧 off（离地 mm）+ mc（分件上色）', () {
+    test("单件 JSON 'off':300 → offFloorMm==300；缺失/负数/字符串 → null", () {
+      final base = <String, dynamic>{
+        'id': 'u_off',
+        'name': '件',
+        'cat': '用户素材',
+        'wmm': 1000,
+        'dmm': 600,
+        'hmm': 1000,
+        'color': 0x8FB7D6,
+        'objText': objTri,
+      };
+      final ok = ModelTransferItem.fromJsonMap({...base, 'off': 300});
+      expect(ok, isNotNull);
+      expect(ok!.offFloorMm, 300);
+
+      expect(ModelTransferItem.fromJsonMap(base)!.offFloorMm, isNull);
+      expect(
+        ModelTransferItem.fromJsonMap({...base, 'off': -5})!.offFloorMm,
+        isNull,
+        reason: '负数丢弃',
+      );
+      expect(
+        ModelTransferItem.fromJsonMap({...base, 'off': '300'})!.offFloorMm,
+        isNull,
+        reason: '字符串不认（旧文件宽容）',
+      );
+      expect(
+        ModelTransferItem.fromJsonMap({...base, 'off': 300.6})!.offFloorMm,
+        301,
+        reason: '非整数取整',
+      );
+    });
+
+    test("'mc' 解析：num / '0x..' / '#..' 三种值；坏项只丢单项；空表 → {}", () {
+      final item = ModelTransferItem.fromJsonMap({
+        'id': 'u_mc',
+        'name': '件',
+        'objText': objTri,
+        'mc': {
+          'base': 0x8C8C85,
+          'counter': '0xA6ADB2',
+          'drawer': '#141414',
+          'bad': 'zzz',
+        },
+      });
+      expect(item, isNotNull);
+      expect(
+        item!.mc,
+        {'base': 0x8C8C85, 'counter': 0xA6ADB2, 'drawer': 0x141414},
+      );
+      expect(ModelTransferItem.fromJsonMap({
+        'id': 'u_mc2',
+        'name': '件',
+        'objText': objTri,
+        'mc': <String, dynamic>{},
+      })!.mc, isEmpty);
+      expect(ModelTransferItem.fromJsonMap({
+        'id': 'u_mc3',
+        'name': '件',
+        'objText': objTri,
+      })!.mc, isEmpty);
+    });
+
+    test('retarget / toLibModel / fromLibModel / fromSpec 四条透传路径不丢 off/mc',
+        () {
+      final item = ModelTransferItem(
+        id: 'u_path',
+        name: '件',
+        cat: '用户素材',
+        wmm: 1000,
+        dmm: 600,
+        hmm: 1000,
+        color: 0x8FB7D6,
+        objText: objTri,
+        offFloorMm: 300,
+        mc: const {'base': 0x8C8C85},
+      );
+      // retarget（导入到叶子菜单必经）
+      final rt = item.retarget(cat: '家具', subCat: '书房');
+      expect(rt.offFloorMm, 300);
+      expect(rt.mc, {'base': 0x8C8C85});
+      // toLibModel（入库）
+      final lib = item.toLibModel();
+      expect(lib.offFloorMm, 300);
+      expect(lib.mc, {'base': 0x8C8C85});
+      // fromLibModel（导出）
+      final back = ModelTransferItem.fromLibModel(lib);
+      expect(back.offFloorMm, 300);
+      expect(back.mc, {'base': 0x8C8C85});
+      // fromSpec（内置件导出，E3 带 mc）
+      final spec = ModelItems.byId('m_furn_desk')!;
+      final asset = AssetModel(
+        id: 'm_furn_desk',
+        name: '书桌',
+        category: '家具',
+        wM: 1.2,
+        dM: 0.6,
+        hM: 0.75,
+        color: 0x8FB7D6,
+        objText: objTri,
+        mc: const {'top': 0xD9B28A},
+      );
+      final fromSpec = ModelTransferItem.fromSpec(
+        spec,
+        cat: '家具',
+        asset: asset,
+      );
+      expect(fromSpec.mc, {'top': 0xD9B28A});
+      expect(fromSpec.offFloorMm, spec.offFloorMm);
+    });
+
+    test('toSingleJson 往返（off + mc 都带出去）', () {
+      final item = ModelTransferItem(
+        id: 'u_rt',
+        name: '件',
+        cat: '用户素材',
+        wmm: 1000,
+        dmm: 600,
+        hmm: 1000,
+        color: 0x8FB7D6,
+        objText: objTri,
+        offFloorMm: 300,
+        mc: const {'base': 0x8C8C85, 'counter': 0xA6ADB2},
+      );
+      final j = jsonDecode(item.encodeSingle()) as Map<String, dynamic>;
+      expect(j['off'], 300);
+      expect(j['mc'], {'base': '0x8C8C85', 'counter': '0xA6ADB2'});
+      final back = ModelTransferCodec.decodeSingle(item.encodeSingle());
+      expect(back.offFloorMm, 300);
+      expect(back.mc, {'base': 0x8C8C85, 'counter': 0xA6ADB2});
+    });
+
+    test('全量 encodeAll/decode 往返带 off/mc', () async {
+      final docs = await tmp();
+      final store = LibModelsStore(root: docs);
+      final m = LibModel(
+        id: 'u_all',
+        name: '件',
+        cat: '用户素材',
+        wM: 1,
+        dM: 0.6,
+        hM: 1,
+        color: 0x8FB7D6,
+        objText: objTri,
+        offFloorMm: 300,
+        mc: const {'base': 0x8C8C85},
+      );
+      await store.save([m]);
+      final text = UserModelExportCodec.encodeAll(await store.load());
+      final env = jsonDecode(text) as Map<String, dynamic>;
+      final first = (env['models'] as List).single as Map<String, dynamic>;
+      expect(first['off'], 300);
+      expect(first['mc'], {'base': '0x8C8C85'});
+
+      await store.save([]);
+      final payload = UserModelImportCodec.decode(text);
+      expect(payload.invalid, 0);
+      final r = await UserModelMerger.merge(store, payload.models);
+      expect(r.added, 1);
+      final back = (await store.load()).single;
+      expect(back.offFloorMm, 300);
+      expect(back.mc, {'base': 0x8C8C85});
+    });
+
+    test("主色 color 兼容字符串 '0x6B4A2E' / '#RRGGBB'（E5）", () {
+      final a = ModelTransferItem.fromJsonMap({
+        'id': 'u_c1',
+        'name': '件',
+        'objText': objTri,
+        'color': '0x6B4A2E',
+      });
+      expect(a!.color, 0x6B4A2E);
+      final b = ModelTransferItem.fromJsonMap({
+        'id': 'u_c2',
+        'name': '件',
+        'objText': objTri,
+        'color': '#6B4A2E',
+      });
+      expect(b!.color, 0x6B4A2E);
+      // 旧的 int 照旧；坏值回落散列默认色
+      final c = ModelTransferItem.fromJsonMap({
+        'id': 'u_c3',
+        'name': '件',
+        'objText': objTri,
+        'color': 0x112233,
+      });
+      expect(c!.color, 0x112233);
+      final d = ModelTransferItem.fromJsonMap({
+        'id': 'u_c4',
+        'name': '件',
+        'objText': objTri,
+        'color': 'zzz',
+      });
+      expect(d!.color, ModelLeaves.defaultColor('u_c4'));
+    });
+  });
 }

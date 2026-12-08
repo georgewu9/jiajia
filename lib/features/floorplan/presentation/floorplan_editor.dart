@@ -21,6 +21,7 @@ import '../domain/model_items.dart';
 import '../domain/model_leaves.dart';
 import '../domain/model_silhouettes.dart';
 import '../domain/obj_decimate.dart';
+import '../domain/obj_groups.dart';
 import '../domain/obj_parse.dart';
 import '../state/editor_doc.dart';
 import '../state/courtyard_photo.dart';
@@ -1212,6 +1213,10 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
         sizeW: libId == null ? cab?.$2 : dims?.$1,
         sizeD: libId == null ? cab?.$3 : dims?.$2,
         sizeH: libId == null ? cab?.$4 : dims?.$3,
+        // v0.2.7：导入件的默认离地（库条目的 'off'，mm）→ 写实例的 offFloorMm。
+        // 非 lib kind 不写（null = 落地，行为与今天一致）。
+        // 铁律：楼梯走 elevation，其余走 offFloorMm —— 同一件只写一个字段。
+        offFloorMm: libId == null ? null : (_libById[libId]?.offFloorMm ?? 0),
       );
       _sel = _Sel(fid, 'item');
     });
@@ -3364,13 +3369,15 @@ class _ItemDialogState extends ConsumerState<_ItemDialog> {
       k == FurnitureKind.stairR;
 
   /// v0.1.49：走 mm 口径「离地高度」的件——写 offFloorMm（3D 底面抬高）。
-  /// 含实模（挂 modelId 的素材/柜类）、梁（梁底标高）、地台（台底标高）。
+  /// 含实模（挂 modelId 的素材/柜类）、梁（梁底标高）、地台（台底标高）、
+  /// v0.2.7 起含导入模型（kind=lib，库条目的默认离地）。
   /// 楼梯走 elevation（米，楼层抬升），排除在外保证同一件只写一个字段。
   static bool _usesMmFloorLift(FurnitureItem it) =>
       !_isStairKind(it.kind) &&
       (it.modelId != null ||
           it.kind == FurnitureKind.beam ||
-          it.kind == FurnitureKind.platform);
+          it.kind == FurnitureKind.platform ||
+          it.kind == FurnitureKind.lib);
 
   static bool _isBeamKind(FurnitureKind k) => k == FurnitureKind.beam;
 
@@ -4956,7 +4963,7 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
       m,
       onExport: _exportLibTile,
       libStore: widget.libStore,
-      onDeleted: _afterLibDeleted,
+      onChanged: _afterLibDeleted,
     );
   }
 
@@ -5587,17 +5594,18 @@ Future<int> countLibRefsAcrossSavedPlans(
   return refs;
 }
 
-/// 长按用户模型 tile → 操作面板（导出 JSON / 删除 / 取消）。
+/// 长按用户模型 tile → 操作面板（导出 JSON / 改色 / 删除 / 取消）。
 ///
 /// 面板挂在 **root nav**（nav.push + DialogRoute），不用 showDialog：
 /// root nav 自身 context 没有 Navigator 祖先，showDialog 会失败。
-/// 面板关掉后：导出 → 调调用方原来的导出逻辑；删除 → [_deleteLib]；取消 → 什么都不做。
+/// 面板关掉后：导出 → 调调用方原来的导出逻辑；改色 → [_editLibColors]；
+/// 删除 → [_deleteLib]；取消 → 什么都不做。
 Future<void> _showLibTileActions(
   NavigatorState nav,
   LibModel m, {
   required Future<void> Function(LibModel) onExport,
   required LibModelsStore libStore,
-  required Future<void> Function() onDeleted,
+  required Future<void> Function() onChanged,
 }) async {
   if (!nav.mounted) return;
   final r = await nav.push<String>(
@@ -5613,12 +5621,52 @@ Future<void> _showLibTileActions(
   switch (r) {
     case 'export':
       await onExport(m);
+    case 'color':
+      await _editLibColors(nav, m, libStore: libStore, onChanged: onChanged);
     case 'delete':
-      await _deleteLib(nav, m, libStore: libStore, onDeleted: onDeleted);
+      await _deleteLib(nav, m, libStore: libStore, onChanged: onChanged);
     default:
       // 取消 / 点屏障关掉 → 什么都不做
       break;
   }
+}
+
+/// 模型库改色（v0.2.7）：root nav + DialogRoute 打开改色面板 → 面板返回
+/// `(主色, 分色表)` → 落库（[LibModelsStore.updateColors]，只改颜色）→
+/// 刷新三处 sheet 与编辑器缓存 → root 提示「已保存改色」。
+///
+/// 颜色挂在**库条目**上（不是平面 item）⇒ 改色后所有引用该 lib 的件一起变色；
+/// 2D 平面画布不受影响（只画剪影/名字）。
+Future<void> _editLibColors(
+  NavigatorState nav,
+  LibModel m, {
+  required LibModelsStore libStore,
+  required Future<void> Function() onChanged,
+}) async {
+  if (!nav.mounted) return;
+  final r = await nav.push<(int, Map<String, int>)>(
+    DialogRoute<(int, Map<String, int>)>(
+      context: nav.context,
+      builder: (_) => _LibColorDialog(model: m),
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(nav.context).modalBarrierDismissLabel,
+      barrierColor: Colors.black54,
+      useSafeArea: true,
+    ),
+  );
+  if (r == null) return; // 取消 → 不落库
+  try {
+    final ok = await libStore.updateColors(m.id, color: r.$1, mc: r.$2);
+    if (!ok) {
+      _rootSnack(nav, t('save_failed'));
+      return;
+    }
+  } catch (e) {
+    _rootSnack(nav, t('save_failed'));
+    return;
+  }
+  await onChanged();
+  _rootSnack(nav, t('lib_color_saved'));
 }
 
 /// 删除用户模型：数引用 → root nav 确认框 → remove + forget 名字缓存 →
@@ -5630,7 +5678,7 @@ Future<void> _deleteLib(
   NavigatorState nav,
   LibModel m, {
   required LibModelsStore libStore,
-  required Future<void> Function() onDeleted,
+  required Future<void> Function() onChanged,
 }) async {
   if (!nav.mounted) return;
   // ① 引用计数（异步，不阻塞 UI）：当前编辑的户型 + 所有已存户型。
@@ -5678,7 +5726,7 @@ Future<void> _deleteLib(
     return;
   }
   LibModelsStore.forget(m.id);
-  await onDeleted();
+  await onChanged();
   _rootSnack(nav, t('lib_deleted'));
 }
 
@@ -5746,6 +5794,19 @@ class _LibTileActionsDialog extends StatelessWidget {
               ),
             ),
             TextButton.icon(
+              key: const ValueKey('lib_action_color'),
+              onPressed: () => Navigator.pop(context, 'color'),
+              icon: const Icon(
+                Icons.palette,
+                size: 16,
+                color: JiajiaColors.accent,
+              ),
+              label: Text(
+                t('lib_action_color'),
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+            TextButton.icon(
               key: const ValueKey('lib_action_delete'),
               onPressed: () => Navigator.pop(context, 'delete'),
               icon: const Icon(
@@ -5772,6 +5833,407 @@ class _LibTileActionsDialog extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 模型改色面板（v0.2.7）：整件主色 + 按 usemtl 分组的分件上色。
+///
+/// 口径：mc 为空 ⇒ 整件用主色；mc 非空 ⇒ 按组取色，**组名不在 mc 里 ⇒ 回落
+/// 主色**（主色是「兜底色」，所以面板第一行就是它）。
+/// 面板不提供改名（改名会牵出 _nameCache 只增不删的坑）。
+///
+/// 取色器自绘（项目里没有任何 color_picker 依赖，pubspec 不动）：Hex 文本输入
+/// + 一行预置色板。输入接受 #RRGGBB / RRGGBB / 0xRRGGBB（大小写皆可）。
+class _LibColorDialog extends StatefulWidget {
+  final LibModel model;
+
+  const _LibColorDialog({required this.model});
+
+  @override
+  State<_LibColorDialog> createState() => _LibColorDialogState();
+}
+
+class _LibColorDialogState extends State<_LibColorDialog> {
+  late int _base; // 主色 0xRRGGBB（= widget.model.color）
+  late Map<String, int> _mc; // usemtl 名 → 色
+  final Map<String, TextEditingController> _hexCtl = {};
+  final Map<String, String?> _hexErr = {}; // 组名 → 错误文案（null = 无错）
+  late final TextEditingController _mainCtl;
+  String? _mainErr;
+
+  @override
+  void initState() {
+    super.initState();
+    _base = widget.model.color;
+    _mc = Map<String, int>.from(widget.model.mc);
+    _mainCtl = TextEditingController(text: _hexOf(_base));
+    for (final g in usemtlGroupsOf(widget.model.objText)) {
+      _hexCtl[g] = TextEditingController(text: _hexOf(_mc[g] ?? _base));
+    }
+  }
+
+  @override
+  void dispose() {
+    _mainCtl.dispose();
+    for (final c in _hexCtl.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _hexOf(int v) =>
+      '#${(v & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  /// 宽容解析 #RRGGBB / RRGGBB / 0xRRGGBB → int；非法返回 null。
+  static int? parseHexInput(String s) {
+    var t = s.trim().toUpperCase();
+    if (t.startsWith('#')) t = t.substring(1);
+    if (t.startsWith('0X')) t = t.substring(2);
+    if (t.length != 6) return null;
+    return int.tryParse(t, radix: 16);
+  }
+
+  void _setBase(int v) {
+    setState(() {
+      _base = v;
+      _mainErr = null;
+      _mainCtl.text = _hexOf(v);
+      // 跟随主色的组（不在 mc 里）显示新的主色
+      for (final g in _hexCtl.keys) {
+        if (!_mc.containsKey(g)) _hexCtl[g]!.text = _hexOf(v);
+      }
+    });
+  }
+
+  /// 色板点击 / hex 校验通过 → 写该组当前值。
+  void _setGroup(String g, int v) {
+    setState(() {
+      _mc[g] = v;
+      _hexErr[g] = null;
+      _hexCtl[g]!.text = _hexOf(v);
+    });
+  }
+
+  /// 「跟随主色」：该组从 mc 里删掉 ⇒ 3D 端回落主色（与「清空分色」不同：
+  /// 单组回落 vs 全表清空）。
+  void _resetGroup(String g) => setState(() {
+        _mc.remove(g);
+        _hexErr[g] = null;
+        _hexCtl[g]!.text = _hexOf(_base);
+      });
+
+  /// 「清空分色」：mc = {}，主色保留 ⇒ 3D 端整件单色。
+  void _clearAll() => setState(() {
+        _mc = {};
+        for (final g in _hexCtl.keys) {
+          _hexErr[g] = null;
+          _hexCtl[g]!.text = _hexOf(_base);
+        }
+      });
+
+  void _onMainHex(String raw) {
+    final v = parseHexInput(raw);
+    if (v == null) {
+      setState(() => _mainErr = t('lib_color_invalid_hex'));
+      return; // 不更新当前值（保留上次合法值）
+    }
+    setState(() {
+      _base = v;
+      _mainErr = null;
+      for (final g in _hexCtl.keys) {
+        if (!_mc.containsKey(g)) _hexCtl[g]!.text = _hexOf(v);
+      }
+    });
+  }
+
+  void _onGroupHex(String g, String raw) {
+    final v = parseHexInput(raw);
+    if (v == null) {
+      setState(() => _hexErr[g] = t('lib_color_invalid_hex'));
+      return; // 该行不更新当前值（保留上次合法值）
+    }
+    setState(() {
+      _mc[g] = v;
+      _hexErr[g] = null;
+    });
+  }
+
+  Widget _colorBlock(int v) => Container(
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: Color(0xFF000000 | (v & 0xFFFFFF)),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: JiajiaColors.line),
+        ),
+      );
+
+  Widget _hexField(
+    String key,
+    TextEditingController c,
+    ValueChanged<String> onChanged,
+  ) =>
+      TextFormField(
+        key: ValueKey(key),
+        controller: c,
+        onChanged: onChanged,
+        style: const TextStyle(color: JiajiaColors.text1, fontSize: 13),
+        decoration: InputDecoration(
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: JiajiaColors.line),
+          ),
+        ),
+      );
+
+  Widget _errText(String m) => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          m,
+          style: const TextStyle(color: Color(0xFFE57373), fontSize: 11),
+        ),
+      );
+
+  Widget _mainRow() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            t('lib_color_main'),
+            style: const TextStyle(
+              color: JiajiaColors.text1,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              _colorBlock(_base),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 96,
+                child: _hexField('lib_color_main_hex', _mainCtl, _onMainHex),
+              ),
+              const Spacer(),
+              Text(
+                t('lib_color_pick'),
+                style:
+                    const TextStyle(color: JiajiaColors.text3, fontSize: 11),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          _ColorSwatchPicker(rowId: 'main', onPick: _setBase),
+          if (_mainErr != null) _errText(_mainErr!),
+        ],
+      );
+
+  Widget _groupRow(String g) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    g,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: JiajiaColors.text2,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                _colorBlock(_mc[g] ?? _base),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 96,
+                  child: _hexField(
+                    'lib_color_hex_$g',
+                    _hexCtl[g]!,
+                    (s) => _onGroupHex(g, s),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  key: ValueKey('lib_color_follow_main_$g'),
+                  tooltip: t('lib_color_use_main'),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 32, minHeight: 32),
+                  icon: const Icon(
+                    Icons.format_color_reset,
+                    size: 16,
+                    color: JiajiaColors.text3,
+                  ),
+                  onPressed: () => _resetGroup(g),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            _ColorSwatchPicker(
+              rowId: g,
+              onPick: (v) => _setGroup(g, v),
+            ),
+            if (_hexErr[g] != null) _errText(_hexErr[g]!),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = usemtlGroupsOf(widget.model.objText);
+    return Dialog(
+      backgroundColor: JiajiaColors.surface,
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                t('lib_color_title'),
+                style: const TextStyle(
+                  color: JiajiaColors.text1,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                widget.model.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: JiajiaColors.text2, fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              _mainRow(),
+              if (groups.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    t('lib_color_no_groups'),
+                    style: const TextStyle(
+                      color: JiajiaColors.text2,
+                      fontSize: 12,
+                    ),
+                  ),
+                )
+              else ...[
+                const SizedBox(height: 12),
+                Text(
+                  t('lib_color_groups'),
+                  style: const TextStyle(
+                    color: JiajiaColors.text1,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final g in groups) _groupRow(g),
+              ],
+              const SizedBox(height: 8),
+              if (groups.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    key: const ValueKey('lib_color_reset'),
+                    onPressed: _clearAll,
+                    child: Text(
+                      t('lib_color_reset'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: JiajiaColors.text2,
+                      ),
+                    ),
+                  ),
+                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(
+                      t('cancel'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: JiajiaColors.text2,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    key: const ValueKey('lib_color_save'),
+                    onPressed: () => Navigator.pop(
+                      context,
+                      (_base, Map<String, int>.from(_mc)),
+                    ),
+                    child: Text(
+                      t('ok'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 一行预置色板（8 色）：点一下即把该色填进对应行（立即生效，不等「保存」）。
+/// 取值直接复用 [ModelLeaves.palette] 再补白/黑两个中性色 ⇒ 零新增常量表。
+class _ColorSwatchPicker extends StatelessWidget {
+  /// 唯一 id 前缀（主色行 = 'main'，分组行 = usemtl 组名）→ 生成唯一 ValueKey。
+  final String rowId;
+  final ValueChanged<int> onPick;
+
+  const _ColorSwatchPicker({required this.rowId, required this.onPick});
+
+  static const List<int> swatches = [
+    ...ModelLeaves.palette,
+    0xFFFFFF,
+    0x141414,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final c in swatches)
+          GestureDetector(
+            key: ValueKey(
+              'lib_color_swatch_${rowId}_'
+              '${c.toRadixString(16).padLeft(6, '0').toUpperCase()}',
+            ),
+            onTap: () => onPick(c),
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: Color(0xFF000000 | c),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: JiajiaColors.line),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -6386,7 +6848,7 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
       m,
       onExport: _exportLibTile,
       libStore: widget.libStore,
-      onDeleted: _afterLibDeleted,
+      onChanged: _afterLibDeleted,
     );
   }
 
@@ -6623,7 +7085,7 @@ class _UserAssetsSheetState extends State<_UserAssetsSheet> {
       m,
       onExport: _export,
       libStore: widget.libStore,
-      onDeleted: _afterLibDeleted,
+      onChanged: _afterLibDeleted,
     );
   }
 

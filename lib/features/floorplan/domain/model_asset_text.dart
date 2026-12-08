@@ -33,6 +33,10 @@ class AssetModel {
   /// OBJ 原文（逐字节等于 assets 里的 o 字段）。
   final String objText;
 
+  /// 按 usemtl 组的分色表（组名 → 0xRRGGBB）；**空 map = 整件单色**。
+  /// models.js / models_ext.js 里的 'mc' 形如 {"canopy":"0xE8E2D6"}。
+  final Map<String, int> mc;
+
   const AssetModel({
     required this.id,
     required this.name,
@@ -42,6 +46,7 @@ class AssetModel {
     required this.hM,
     required this.color,
     required this.objText,
+    this.mc = const {},
   });
 }
 
@@ -101,9 +106,37 @@ class ModelAssetLibrary {
           hM: numOf(v['h']),
           color: (v['c'] is num) ? (v['c'] as num).toInt() : 0x8B93A5,
           objText: o,
+          // v0.2.7：分色表（坏项只丢单项；整体为空 → {} = 整件单色）。
+          mc: _parseMc(v['mc']),
         );
       });
     }
+    return out;
+  }
+
+  /// 宽容解析 'mc'：{usemtl 组名: '0xRRGGBB' | '#RRGGBB' | int}；
+  /// 值认不出来就丢这一项（不毁整条）。
+  static Map<String, int> _parseMc(Object? raw) {
+    final out = <String, int>{};
+    if (raw is! Map) return out;
+    raw.forEach((k, v) {
+      if (k is! String) return;
+      final name = k.trim();
+      if (name.isEmpty) return;
+      int? c;
+      if (v is num && v.isFinite) {
+        c = v.toInt();
+      } else if (v is String) {
+        var s = v.trim();
+        if (s.startsWith('#')) s = s.substring(1);
+        if (s.length > 2 && (s.startsWith('0x') || s.startsWith('0X'))) {
+          s = s.substring(2);
+        }
+        c = int.tryParse(s, radix: 16);
+      }
+      if (c == null || c <= 0) return;
+      out[name] = c;
+    });
     return out;
   }
 

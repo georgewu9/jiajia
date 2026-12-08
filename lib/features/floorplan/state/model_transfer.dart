@@ -34,6 +34,13 @@ class ModelTransferItem {
   /// 缺省 → 入库/导出链路用 OBJ 现算（见 [LibModel.withSilhouette]）。
   final ModelSilhouette? sil;
 
+  /// 默认离地高度（mm，JSON 键 'off'）；null = 落地 0。
+  /// 与 [FurnitureItem.offFloorMm] / [ModelSpec.offFloorMm] 同名同义。
+  final int? offFloorMm;
+
+  /// 按 usemtl 组的分色表（组名 → 0xRRGGBB）；**空 map = 整件单色**。
+  final Map<String, int> mc;
+
   const ModelTransferItem({
     required this.id,
     required this.name,
@@ -45,6 +52,8 @@ class ModelTransferItem {
     required this.color,
     required this.objText,
     this.sil,
+    this.offFloorMm,
+    this.mc = const {},
   });
 
   LibModel toLibModel() => LibModel(
@@ -58,6 +67,8 @@ class ModelTransferItem {
     color: color,
     objText: objText,
     sil: sil,
+    offFloorMm: offFloorMm,
+    mc: mc,
   );
 
   /// 导入到某个叶子菜单时，归属以菜单为准（cat/subCat 覆盖文件里的值）。
@@ -73,6 +84,8 @@ class ModelTransferItem {
         color: color,
         objText: objText,
         sil: sil,
+        offFloorMm: offFloorMm,
+        mc: mc,
       );
 
   /// 用户库条目 → 可搬运条目：带 sil（条目没算过就现算，导出文件总能带上）。
@@ -87,6 +100,8 @@ class ModelTransferItem {
     color: m.color,
     objText: m.objText,
     sil: m.sil ?? ModelSilhouette.tryFromObjText(m.objText),
+    offFloorMm: m.offFloorMm,
+    mc: m.mc,
   );
 
   /// 系统 ModelSpec → 可搬运条目。
@@ -114,12 +129,17 @@ class ModelTransferItem {
       // 优先查 P1 生成表（内置件与生成器逐点一致）；表里没有（程序化件/
       // 占位盒）再用 Dart 算法对同一份 OBJ 现算。
       sil: silhouetteFor(m.modelId) ?? ModelSilhouette.tryFromObjText(obj),
+      // v0.2.7：内置件的默认离地（如遮阳棚 1500 / 梁 2400）随导出带出去。
+      offFloorMm: m.offFloorMm,
+      // v0.2.7（E3）：内置件的分色表（models.js / models_ext.js 的 'mc'）。
+      mc: asset?.mc ?? const {},
     );
   }
 
   /// 单件文件格式（扁平 10 键，直接给用户看/手改）：
   /// `{id,name,cat,subCat,wmm,dmm,hmm,color,objText,sil}`；subCat 可空时省略、
-  /// sil 算不出时省略（导入端会再算）。
+  /// sil 算不出时省略（导入端会再算）；v0.2.7 起可带 `off`（默认离地 mm）
+  /// 与 `mc`（按 usemtl 分组的分色表）。
   Map<String, dynamic> toSingleJson() => {
     'id': id,
     'name': name,
@@ -131,6 +151,9 @@ class ModelTransferItem {
     'color': color,
     'objText': objText,
     if (sil != null) 'sil': sil!.toJson(),
+    if (offFloorMm != null) 'off': offFloorMm,
+    if (mc.isNotEmpty)
+      'mc': {for (final e in mc.entries) e.key: colorHexString(e.value)},
   };
 
   String encodeSingle() => jsonEncode(toSingleJson());
@@ -163,9 +186,20 @@ class ModelTransferItem {
     }
 
     final colorRaw = j['color'];
-    final color = (colorRaw is num && colorRaw.toInt() > 0)
-        ? colorRaw.toInt()
-        : ModelLeaves.defaultColor(id.trim());
+    // v0.2.7（E5）：主色兼容字符串（'0x6B4A2E' / '#RRGGBB'）—— 交付链路
+    // （glb2transfer.py）写的就是字符串，旧解析只认 num 会把颜色丢掉。
+    final color =
+        parseColorValue(colorRaw) ?? ModelLeaves.defaultColor(id.trim());
+
+    // v0.2.7：默认离地（mm，JSON 键 'off'）—— 缺失/坏值 → null（旧文件不变，
+    // 放置时按 0 落地）；非整数取整；负数丢弃。
+    final offRaw = j['off'];
+    final off = (offRaw is num && offRaw.isFinite && offRaw >= 0)
+        ? offRaw.round()
+        : null;
+
+    // v0.2.7：分件上色表（宽容解析：坏项只丢单项；整体为空 → {} = 整件单色）。
+    final mc = parseMcMap(j['mc']);
 
     // sil：宽容解析（有则原样保留，坏形状当没有；入库时 merge 会补算）。
     ModelSilhouette? sil;
@@ -189,6 +223,8 @@ class ModelTransferItem {
       color: color,
       objText: obj,
       sil: sil,
+      offFloorMm: off,
+      mc: mc,
     );
   }
 
@@ -277,6 +313,7 @@ class UserModelExportCodec {
   static const String fileName = '用户模型_全量.json';
 
   /// 全量导出：每条带 `sil`（旧条目没算过 → 导出时现算；算不出省略）。
+  /// v0.2.7：同时带 `off`（默认离地 mm）与 `mc`（分件上色表）。
   static String encodeAll(List<LibModel> models) => jsonEncode({
     'app': 'jiajia',
     'type': type,
@@ -295,6 +332,11 @@ class UserModelExportCodec {
           'color': m.color,
           'objText': m.objText,
           if (m.sil != null) 'sil': m.sil!.toJson(),
+          if (m.offFloorMm != null) 'off': m.offFloorMm,
+          if (m.mc.isNotEmpty)
+            'mc': {
+              for (final e in m.mc.entries) e.key: colorHexString(e.value),
+            },
         },
     ],
   });

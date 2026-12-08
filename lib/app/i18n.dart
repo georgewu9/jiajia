@@ -567,6 +567,26 @@ const Map<String, L10nEntry> kStrings = {
   'lib_delete_failed': (zh: '删除失败：{0}', en: 'Delete failed: {0}'),
   // v0.2.6：跨户型统计引用有 IO 停顿，先给个进度提示
   'lib_counting_refs': (zh: '正在统计引用…', en: 'Counting references…'),
+  // v0.2.7：模型库长按 → 改色面板（主色 + 按 usemtl 分组的分件上色）
+  'lib_action_color': (zh: '改色', en: 'Colors'),
+  'lib_color_title': (zh: '模型改色', en: 'Model colors'),
+  'lib_color_main': (zh: '整件主色', en: 'Whole-model color'),
+  'lib_color_groups': (
+    zh: '分件颜色（按 usemtl 分组）',
+    en: 'Part colors (by usemtl group)',
+  ),
+  'lib_color_reset': (zh: '清空分色（整件单色）', en: 'Clear part colors (single color)'),
+  'lib_color_saved': (zh: '已保存改色', en: 'Colors saved'),
+  'lib_color_no_groups': (
+    zh: '该模型没有分件（只有整件颜色）',
+    en: 'This model has no parts (single color only)',
+  ),
+  'lib_color_invalid_hex': (
+    zh: '颜色格式不对，请填 6 位十六进制，如 #8FB7D6',
+    en: 'Invalid color; enter 6 hex digits, e.g. #8FB7D6',
+  ),
+  'lib_color_pick': (zh: '取色', en: 'Pick color'),
+  'lib_color_use_main': (zh: '跟随主色', en: 'Use main color'),
   'import_failed': (zh: '导入失败', en: 'Import failed'),
   'importing_file': (zh: '正在导入「{0}」…', en: 'Importing "{0}"…'),
   'read_file_failed': (zh: '读取文件失败：{0}', en: 'Failed to read the file: {0}'),

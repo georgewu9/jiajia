@@ -325,6 +325,204 @@ void main() {
     expect(await LibModelsStore.payloadForPlan(plain, store: store), isEmpty);
   });
 
+  group('v0.2.7：离地高度 off + 分件上色 mc', () {
+    test('toJson/fromJson 往返：off(mm 整数) + mc(0x%06X 字符串形态)', () {
+      final m = LibModel(
+        id: 'u_mc',
+        name: '分色件',
+        cat: '用户素材',
+        wM: 1.8,
+        dM: 0.918,
+        hM: 1.0,
+        color: 0x8FB7D6,
+        objText: 'usemtl base\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n',
+        offFloorMm: 300,
+        mc: const {'base': 0x8C8C85, 'counter': 0xA6ADB2},
+      );
+      final j = m.toJson();
+      expect(j['off'], 300);
+      expect(j['mc'], {'base': '0x8C8C85', 'counter': '0xA6ADB2'});
+
+      final back = LibModel.fromJson(Map<String, dynamic>.from(j));
+      expect(back, isNotNull);
+      expect(back!.offFloorMm, 300);
+      expect(back.mc, {'base': 0x8C8C85, 'counter': 0xA6ADB2});
+    });
+
+    test('旧 json（无 off/mc）→ off=null、mc={}（零回归，仍是整件单色）', () {
+      final m = LibModel.fromJson(const {
+        'id': 'u_old',
+        'name': '老件',
+        'objText': 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n',
+      });
+      expect(m, isNotNull);
+      expect(m!.offFloorMm, isNull);
+      expect(m.mc, isEmpty);
+      // 空 mc 不写键（老文件逐字节兼容）
+      expect(m.toJson().containsKey('mc'), false);
+      expect(m.toJson().containsKey('off'), false);
+    });
+
+    test('坏 mc 项只丢单项；颜色值支持 int / 0x 串 / # 串；主色也兼容字符串', () {
+      final m = LibModel.fromJson(const {
+        'id': 'u_bad',
+        'name': '脏分色',
+        'color': '0x6B4A2E',
+        'objText': 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n',
+        'mc': {
+          'base': 0x8C8C85,
+          'counter': '0xA6ADB2',
+          'drawer': '#141414',
+          'bad': 'zzz',
+          'alsoBad': 0, // 非正数不是合法颜色
+        },
+      });
+      expect(m, isNotNull);
+      expect(m!.color, 0x6B4A2E, reason: '主色字符串（E5）要被采纳');
+      expect(m.mc, {'base': 0x8C8C85, 'counter': 0xA6ADB2, 'drawer': 0x141414});
+    });
+
+    test('merge overwriteExisting=true：覆盖后 off/mc 不丢', () {
+      final existing = [
+        mk('id1', '椅子', '卧室'),
+      ];
+      final incoming = [
+        LibModel(
+          id: 'id1',
+          name: '椅子',
+          cat: '卧室',
+          wM: 1,
+          dM: 0.6,
+          hM: 1,
+          objText: objQuad,
+          offFloorMm: 300,
+          mc: const {'base': 0x8C8C85},
+        ),
+      ];
+      final r = LibModelsStore.merge(existing, incoming, overwriteExisting: true);
+      expect(r.overwritten, 1);
+      final m = r.models.single;
+      expect(m.offFloorMm, 300);
+      expect(m.mc, {'base': 0x8C8C85});
+    });
+
+    test('payloadForPlan：载荷含 mc(usemtl→int) 与 mcv(颜色版本)', () async {
+      final docs = await tmp();
+      final store = LibModelsStore(root: docs);
+      await store.save([
+        LibModel(
+          id: 'libM',
+          name: '分色件',
+          cat: '用户素材',
+          wM: 1.8,
+          dM: 0.918,
+          hM: 1.0,
+          color: 0x8FB7D6,
+          objText: objQuad,
+          mc: const {'base': 0x8C8C85},
+        ),
+      ]);
+      final plan = FloorPlan()..name = 'p';
+      plan.items['i1'] = FurnitureItem(
+        id: 'i1',
+        kind: FurnitureKind.lib,
+        pos: const Vec2(1, 1),
+        lib: 'libM',
+      );
+      final payload = await LibModelsStore.payloadForPlan(plan, store: store);
+      final e = payload.single;
+      expect(e['mc'], {'base': 0x8C8C85});
+      expect(e['mcv'], isA<String>());
+      expect((e['mcv'] as String).length, 8);
+    });
+
+    test('mcv：随 mc 变 / 随 color 变 / 内容不变则不变 / 插入序不同则相同', () async {
+      final docs = await tmp();
+      final store = LibModelsStore(root: docs);
+      final plan = FloorPlan()..name = 'p';
+      plan.items['i1'] = FurnitureItem(
+        id: 'i1',
+        kind: FurnitureKind.lib,
+        pos: const Vec2(1, 1),
+        lib: 'libM',
+      );
+
+      Future<String?> mcvOf(LibModel m) async {
+        await store.save([m]);
+        final p = await LibModelsStore.payloadForPlan(plan, store: store);
+        return p.single['mcv'] as String?;
+      }
+
+      final base = LibModel(
+        id: 'libM',
+        name: '件',
+        cat: '用户素材',
+        wM: 1,
+        dM: 1,
+        hM: 1,
+        color: 0x111111,
+        objText: objQuad,
+      );
+      final v0 = await mcvOf(base);
+      final v1 = await mcvOf(base.copyWith(mc: const {'a': 0x222222}));
+      final v2 = await mcvOf(base.copyWith(mc: const {'a': 0x333333}));
+      final v3 = await mcvOf(base.copyWith(color: 0x999999));
+      // 内容相同但插入序不同 → 同一个 mcv（排序保证）
+      final v4 = await mcvOf(base.copyWith(mc: const {'b': 0x444444, 'a': 0x222222}));
+      final v5 = await mcvOf(base.copyWith(mc: const {'a': 0x222222, 'b': 0x444444}));
+
+      expect(v0, isNotNull);
+      expect(v1, isNot(v0), reason: '改分色 → mcv 变');
+      expect(v2, isNot(v1), reason: '改分色值 → mcv 变');
+      expect(v3, isNot(v0), reason: '改主色 → mcv 变');
+      expect(v4, v5, reason: '同内容不同插入序 → mcv 相同');
+    });
+
+    test('updateColors：只改颜色，其余字段不变；id 不存在返回 false', () async {
+      final docs = await tmp();
+      final store = LibModelsStore(root: docs);
+      await store.save([
+        LibModel(
+          id: 'u_c',
+          name: '原名',
+          cat: '用户素材',
+          wM: 1.8,
+          dM: 0.918,
+          hM: 1.0,
+          color: 0x111111,
+          objText: objQuad,
+          offFloorMm: 300,
+          mc: const {'base': 0x8C8C85},
+        ),
+      ]);
+      final ok = await store.updateColors(
+        'u_c',
+        color: 0x222222,
+        mc: const {'base': 0xA6ADB2},
+      );
+      expect(ok, true);
+      final m = (await store.load()).single;
+      expect(m.color, 0x222222);
+      expect(m.mc, {'base': 0xA6ADB2});
+      // 其余字段不动（不改名、不改几何、不改离地）
+      expect(m.name, '原名');
+      expect(m.objText, objQuad);
+      expect(m.offFloorMm, 300);
+      expect(m.wM, closeTo(1.8, 1e-9));
+
+      // 清空分色（传空 map）→ mc 变空，主色保留
+      final ok2 = await store.updateColors('u_c', mc: const {});
+      expect(ok2, true);
+      final m2 = (await store.load()).single;
+      expect(m2.mc, isEmpty);
+      expect(m2.color, 0x222222);
+
+      // id 不存在 → false，库不变
+      expect(await store.updateColors('nope', color: 0x333333), false);
+      expect((await store.load()).single.color, 0x222222);
+    });
+  });
+
   test('FurnitureItem lib 字段：JSON 写入/读回/旧数据宽容', () {
     final plan = FloorPlan()..name = 'p';
     plan.items['i1'] = FurnitureItem(

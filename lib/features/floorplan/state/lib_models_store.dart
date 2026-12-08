@@ -52,6 +52,15 @@ class LibModel {
   /// 旧文件没有 / 形状坏 → null（2D 回落 RRect，不崩；下次导出/导入会补算）。
   final ModelSilhouette? sil;
 
+  /// 默认离地高度（mm，JSON 键 'off'）；null = 落地 0。
+  /// 导入件从单件 JSON 的 'off' 读进来；放置时写进实例的 offFloorMm。
+  final int? offFloorMm;
+
+  /// 按 usemtl 组的分色表（组名 → 0xRRGGBB）；**空 map = 整件单色**（走 [color]）。
+  /// 非空 map 是为了绕开 copyWith 的 `?? this.x` 语义（nullable 字段没法置回
+  /// null，而「清空分色 → 回到整件单色」是改色面板的必需动作；传 {} 即清空）。
+  final Map<String, int> mc;
+
   const LibModel({
     required this.id,
     required this.name,
@@ -63,6 +72,8 @@ class LibModel {
     this.color = 0x8FB7D6,
     required this.objText,
     this.sil,
+    this.offFloorMm,
+    this.mc = const {},
   });
 
   /// 由 OBJ 文本生成稳定 id：md5 前 10 位（同文件重复导入 → 同 id → 跳过）。
@@ -93,6 +104,8 @@ class LibModel {
     String? subCat,
     int? color,
     ModelSilhouette? sil,
+    int? offFloorMm,
+    Map<String, int>? mc,
   }) =>
       LibModel(
         id: id,
@@ -105,6 +118,9 @@ class LibModel {
         color: color ?? this.color,
         objText: objText,
         sil: sil ?? this.sil,
+        offFloorMm: offFloorMm ?? this.offFloorMm,
+        // ?? 只对 null 生效：传 {} = 清空分色（回到整件单色），传 null = 不改。
+        mc: mc ?? this.mc,
       );
 
   /// 有轮廓就原样返回；没有就用 objText 现算一份（失败 → 原样，sil 仍 null）。
@@ -127,6 +143,11 @@ class LibModel {
     'objText': objText,
     // 旧消费者不认识 sil 也不影响（多一个键而已）；没算过就不写空对象。
     if (sil != null) 'sil': sil!.toJson(),
+    // v0.2.7：默认离地（mm）；没设置就不写键（旧文件逐字节兼容）。
+    if (offFloorMm != null) 'off': offFloorMm,
+    // v0.2.7：分件上色表（usemtl 组名 → '0xRRGGBB'）；空表不写键。
+    if (mc.isNotEmpty)
+      'mc': {for (final e in mc.entries) e.key: colorHexString(e.value)},
   };
 
   /// 宽容解析单条：id/name/objText 缺失 → null（跳过该条）；
@@ -170,9 +191,16 @@ class LibModel {
     }
 
     final colorRaw = j['color'];
-    final color = (colorRaw is num && colorRaw.toInt() > 0)
-        ? colorRaw.toInt()
-        : ModelLeaves.defaultColor(id);
+    final color = parseColorValue(colorRaw) ?? ModelLeaves.defaultColor(id);
+
+    // v0.2.7：默认离地（mm，JSON 键 'off'）—— 缺失/坏值 → null（落地）。
+    final offRaw = j['off'];
+    final off = (offRaw is num && offRaw.isFinite && offRaw >= 0)
+        ? offRaw.round()
+        : null;
+
+    // v0.2.7：分件上色表（宽容解析：坏项只丢单项；整体为空 → {} = 整件单色）。
+    final mc = parseMcMap(j['mc']);
 
     // 2D 轮廓：宽容解析，缺失/坏形状 → null（不在这里现算：load 一次可能几十条，
     // 每条几十 ms 会卡启动；补算只发生在导入闸后与导出时）。
@@ -198,10 +226,56 @@ class LibModel {
       color: color,
       objText: obj,
       sil: sil,
+      offFloorMm: off,
+      mc: mc,
     );
   }
 }
 
+
+/// 宽容解析颜色：int（0xRRGGBB）/ '0xRRGGBB' / '#RRGGBB' → 0xRRGGBB。
+/// 解析不了（或 <= 0）→ null，调用方回落散列默认色。
+///
+/// v0.2.7：导入链路的交付文件（glb2transfer.py）写的是**字符串**色值
+/// （"color":"0x6B4A2E"），旧解析只认 num ⇒ 颜色被静默丢弃。
+int? parseColorValue(Object? raw) {
+  if (raw is num) {
+    if (!raw.isFinite) return null;
+    final v = raw.toInt();
+    return v > 0 ? v : null;
+  }
+  if (raw is String) {
+    var s = raw.trim();
+    if (s.isEmpty) return null;
+    if (s.startsWith('#')) s = s.substring(1);
+    if (s.length > 2 && (s.startsWith('0x') || s.startsWith('0X'))) {
+      s = s.substring(2);
+    }
+    final v = int.tryParse(s, radix: 16);
+    return (v != null && v > 0) ? v : null;
+  }
+  return null;
+}
+
+/// 颜色 → '0xRRGGBB'（落盘/导出格式，与 models_ext.js 既有约定一致）。
+String colorHexString(int v) =>
+    '0x${(v & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+/// 宽容解析分色表：{usemtl 组名: 颜色}；值支持 int / '0x..' / '#..'；
+/// **坏项只丢单项**（不毁整条）；整体不是 Map → 空表（= 整件单色）。
+Map<String, int> parseMcMap(Object? raw) {
+  final out = <String, int>{};
+  if (raw is! Map) return out;
+  raw.forEach((k, v) {
+    if (k is! String) return;
+    final name = k.trim();
+    if (name.isEmpty) return;
+    final c = parseColorValue(v);
+    if (c == null) return;
+    out[name] = c;
+  });
+  return out;
+}
 
 /// 模型库文件读写。`root` 可注入（单测传临时目录，同 PlanStore 套路）。
 class LibModelsStore {
@@ -286,6 +360,23 @@ class LibModelsStore {
     return list;
   }
 
+  /// 只改颜色（主色 / 分色表），其余字段（名字/分类/几何/离地）一律不动。
+  /// 改色面板落库用：**不走 [merge]**（merge 会走 uniqueName 改名逻辑，
+  /// 改色不该改名）。[mc] 传 {} = 清空分色（回到整件单色）；传 null = 不改。
+  /// id 不在库里 → false（调用方提示失败）。
+  Future<bool> updateColors(
+    String id, {
+    int? color,
+    Map<String, int>? mc,
+  }) async {
+    final list = await load();
+    final idx = list.indexWhere((m) => m.id == id);
+    if (idx < 0) return false;
+    list[idx] = list[idx].copyWith(color: color, mc: mc);
+    await save(list);
+    return true;
+  }
+
   /// 同分类内取不重名的名字：base → base(1) → base(2)…
   static String uniqueName(List<LibModel> list, String base, String cat) {
     var name = base;
@@ -335,6 +426,9 @@ class LibModelsStore {
           color: m.color,
           objText: m.objText,
           sil: m.sil,
+          // v0.2.7：覆盖导入不能丢离地高度 / 分色表。
+          offFloorMm: m.offFloorMm,
+          mc: m.mc,
         ).withSilhouette();
         out.insert(idx, replaced);
         overwritten++;
@@ -352,8 +446,10 @@ class LibModelsStore {
   }
 
   /// 给 3D setPlan 用的 `libs` 载荷：只含本户型 items 引用到的库模型（去重）。
-  /// 形状：`[{id, n, obj, w, d, h, c, v}]`（n=名字，占位回退时显示；c=占位色；
-  /// v=几何内容短哈希 → 3D 端几何缓存的版本键，同 id 同尺寸换了 OBJ 也会重算）。
+  /// 形状：`[{id, n, obj, w, d, h, c, v, mc, mcv}]`（n=名字，占位回退时显示；
+  /// c=占位色；v=几何内容短哈希 → 3D 端几何缓存的版本键，同 id 同尺寸换了 OBJ
+  /// 也会重算；mc=按 usemtl 分组的分色表；mcv=颜色版本短哈希 → 改色后 3D
+  /// 立刻换色；旧载荷没有 v/mc/mcv ⇒ JS 端拼空串，行为与今天逐字符一致）。
   static Future<List<Map<String, dynamic>>> payloadForPlan(
     FloorPlan plan, {
     LibModelsStore? store,
@@ -380,6 +476,11 @@ class LibModelsStore {
         // v0.2.5：几何内容短哈希（md5 前 8 位）→ 3D 端 libCache 的版本键。
         // 同 id 同 w/d/h 但换了 objText 时版本变 → 3D 不再复用旧几何。
         'v': _md5Hex(m.objText).substring(0, 8),
+        // v0.2.7：分件上色表（usemtl 组名 → 0xRRGGBB）；空表也照发，
+        // JS 端 `lib.mc || {}` 兜底 ⇒ 整件单色。
+        'mc': Map<String, int>.from(m.mc),
+        // v0.2.7：颜色版本（主色 + 分色表）→ 改色后 key 变 → 3D 立刻换色。
+        'mcv': _colorVersionOf(m),
       });
     }
     return out;
@@ -477,6 +578,25 @@ class LibImportPayload {
 }
 
 // ---------------- MD5（只在入库 id 用；不新增 pubspec 依赖） ----------------
+
+/// 颜色版本短哈希：主色 + **按 key 排序后**的分色表 ⇒ 8 位 hex。
+///
+/// v0.2.7：3D 端 libCache 的 key = id|w|d|h|v（v 只哈希 objText）⇒ 改了颜色
+/// 但没改几何时会命中旧缓存、颜色不变（实测复现）。这里把「颜色」单独做成
+/// 一个版本键 mcv，JS 端把它拼到缓存 key 末尾 ⇒ 改任一颜色都必然换 key。
+/// 排序是必须的：Dart Map 迭代序 = 插入序，同样内容不同插入序要同哈希。
+String _colorVersionOf(LibModel m) {
+  final b = StringBuffer()..write(m.color.toRadixString(16));
+  final keys = m.mc.keys.toList()..sort();
+  for (final k in keys) {
+    b
+      ..write('|')
+      ..write(k)
+      ..write('=')
+      ..write(m.mc[k]!.toRadixString(16));
+  }
+  return _md5Hex(b.toString()).substring(0, 8);
+}
 
 const List<int> _md5K = [
   0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, //
