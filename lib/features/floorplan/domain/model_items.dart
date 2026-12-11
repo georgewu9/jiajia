@@ -8,7 +8,7 @@ enum ModelPlace { wall, floor }
 
 class ModelSpec {
   final String id;
-  final String category; // 门/窗/柱/楼梯/台面五金/特殊墙窗（数据键，保持中文）
+  final String category; // 门/窗/柱/楼梯/台面五金（数据键，保持中文）
 
   /// 中文原名：序列化 / 旧数据回退用；UI 显示走 [label]（按当前语言取词）。
   final String labelZh;
@@ -148,7 +148,6 @@ class ModelItems {
     '梁': 'cat_beam',
     '楼梯': 'cat_stair',
     '台面/五金': 'cat_counter',
-    '特殊墙窗': 'cat_special',
     '庭院': 'cat_courtyard',
     '家具': 'cat_furniture',
   };
@@ -166,35 +165,12 @@ class ModelItems {
     '梁', // 梁/风管/包管道/裸管/地台（梁柱菜单另 5 件，设计稿称 beam）
     '楼梯',
     '台面/五金',
-    '特殊墙窗',
     '庭院', // v0.1.36：12 件 CC0/CC-BY 庭院 OBJ（地面摆放）
-    '家具', // v0.1.37：42 件清洗后家具 OBJ（家具二级菜单 model tile 引用）
+    '家具', // v0.1.37：41 件清洗后家具 OBJ（家具二级菜单 model tile 引用）
   ];
 
   static const List<ModelSpec> all = [
     // ---------- 门 ----------
-    ModelSpec(
-      id: 'menjin',
-      category: '门',
-      label: '进户门',
-      icon: 'assets/models2d/icon_menjin.png',
-      place: ModelPlace.wall,
-      kind: OpeningKind.door,
-      doorType: DoorType.single,
-      defaultWmm: 1000,
-      heightMm: 2000,
-    ),
-    ModelSpec(
-      id: 'yimen',
-      category: '门',
-      label: '单开门',
-      icon: 'assets/models2d/icon_yimen.png',
-      place: ModelPlace.wall,
-      kind: OpeningKind.door,
-      doorType: DoorType.single,
-      defaultWmm: 900,
-      heightMm: 2000,
-    ),
     ModelSpec(
       id: 'shuangkaimen',
       category: '门',
@@ -218,29 +194,6 @@ class ModelItems {
       heightMm: 2000,
       noLeaf: true,
     ),
-    ModelSpec(
-      id: 'yakou',
-      category: '门',
-      label: '垭口',
-      icon: 'assets/models2d/icon_yakou.png',
-      place: ModelPlace.wall,
-      kind: OpeningKind.door,
-      doorType: DoorType.doorway,
-      defaultWmm: 1000,
-      heightMm: 2000,
-      noLeaf: true,
-    ),
-    ModelSpec(
-      id: 'yimen_huadong',
-      category: '门',
-      label: '移门',
-      icon: 'assets/models2d/icon_yimen_huadong.png',
-      place: ModelPlace.wall,
-      kind: OpeningKind.door,
-      doorType: DoorType.sliding,
-      defaultWmm: 1200,
-      heightMm: 2000,
-    ),
     // ---------- 门 · CC0 实模（v0.1.34：用户提供的 OBJ，见 assets/web/models_ext.js）----------
     ModelSpec(
       id: 'm_door1',
@@ -263,17 +216,6 @@ class ModelItems {
       defaultWmm: 910,
       heightMm: 2100,
       modelId: 'm_frontDoorDark',
-    ),
-    ModelSpec(
-      id: 'm_frenchDoors',
-      category: '门',
-      label: '法式门',
-      place: ModelPlace.wall,
-      kind: OpeningKind.door,
-      doorType: DoorType.double,
-      defaultWmm: 910,
-      heightMm: 2100,
-      modelId: 'm_frenchDoors',
     ),
     ModelSpec(
       id: 'm_thick_double_2x4',
@@ -310,17 +252,6 @@ class ModelItems {
       heightMm: 2400,
     ),
     ModelSpec(
-      id: 'piaochuang',
-      category: '窗',
-      label: '飘窗',
-      icon: 'assets/models2d/icon_piaochuang.png',
-      place: ModelPlace.wall,
-      kind: OpeningKind.window,
-      defaultWmm: 1800,
-      sillMm: 900,
-      heightMm: 450,
-    ),
-    ModelSpec(
       id: 'chuang',
       category: '窗',
       label: '普通窗',
@@ -330,17 +261,6 @@ class ModelItems {
       defaultWmm: 1500,
       sillMm: 900,
       heightMm: 1500,
-    ),
-    ModelSpec(
-      id: 'huxingchuang',
-      category: '窗',
-      label: '凸窗',
-      icon: 'assets/models2d/icon_huxingchuang.png',
-      place: ModelPlace.wall,
-      kind: OpeningKind.window,
-      defaultWmm: 1800,
-      sillMm: 500,
-      heightMm: 1800,
     ),
     ModelSpec(
       id: 'zhichuang',
@@ -356,7 +276,7 @@ class ModelItems {
     ModelSpec(
       id: 'wangkou',
       category: '窗',
-      label: '窗口',
+      label: '窄窗',
       icon: 'assets/models2d/icon_wangkou.png',
       place: ModelPlace.wall,
       kind: OpeningKind.window,
@@ -579,24 +499,6 @@ class ModelItems {
       place: ModelPlace.floor,
       floorKind: FurnitureKind.landing,
     ),
-    // ---------- 特殊墙窗 ----------
-    ModelSpec(
-      id: 'huxiangqiang',
-      category: '特殊墙窗',
-      label: '弧形墙',
-      place: ModelPlace.floor,
-      floorKind: FurnitureKind.arcWall,
-    ),
-    ModelSpec(
-      id: 'huxiangchuang',
-      category: '特殊墙窗',
-      label: '弧形窗',
-      place: ModelPlace.wall,
-      kind: OpeningKind.window,
-      defaultWmm: 1500,
-      sillMm: 900,
-      heightMm: 1500,
-    ),
     // ---------- 庭院（v0.1.36：12 件 CC0/CC-BY OBJ，地面摆放；模型在 models_ext.js）----------
     ModelSpec(
       id: 'm_courtyard_awning',
@@ -701,17 +603,6 @@ class ModelItems {
       specHmm: 1810,
     ),
     ModelSpec(
-      id: 'm_courtyard_sassafras',
-      category: '庭院',
-      label: '马桑树',
-      place: ModelPlace.floor,
-      floorKind: FurnitureKind.asset,
-      modelId: 'm_courtyard_sassafras',
-      specWmm: 1770,
-      specDmm: 1520,
-      specHmm: 2070,
-    ),
-    ModelSpec(
       id: 'm_courtyard_tree',
       category: '庭院',
       label: '庭院树',
@@ -780,18 +671,7 @@ class ModelItems {
       specDmm: 800,
       specHmm: 450,
     ),
-    ModelSpec(
-      id: 'm_garden_tree',
-      category: '庭院',
-      label: '庭院树（照片）',
-      place: ModelPlace.floor,
-      floorKind: FurnitureKind.asset,
-      modelId: 'm_garden_tree',
-      specWmm: 2000,
-      specDmm: 2000,
-      specHmm: 3500,
-    ),
-    // ---------- 庭院 v2.2（v0.2.2：+3 件灌木/造型低模，球冠 UV 支持照片贴图）----------
+    // ---------- 庭院 v2.2（v0.2.2：+2 件灌木/造型低模，球冠 UV 支持照片贴图）----------
     ModelSpec(
       id: 'm_courtyard_shrubball',
       category: '庭院',
@@ -813,17 +693,6 @@ class ModelItems {
       specWmm: 1000,
       specDmm: 1000,
       specHmm: 2600,
-    ),
-    ModelSpec(
-      id: 'm_courtyard_maple',
-      category: '庭院',
-      label: '枫树',
-      place: ModelPlace.floor,
-      floorKind: FurnitureKind.asset,
-      modelId: 'm_courtyard_maple',
-      specWmm: 2000,
-      specDmm: 2000,
-      specHmm: 4500,
     ),
     // ---------- 庭院 v2.3（v0.2.3：+2 件欧式水景，water/wall/basin/pockmark 多 role UV）----------
     ModelSpec(
@@ -860,7 +729,63 @@ class ModelItems {
       specDmm: 1200,
       specHmm: 1500,
     ),
-    // ---------- 家具（v0.1.37：42 件清洗后 OBJ，地面摆放；模型见 models_ext.js cat=家具）----------
+    // 内置用户模型 5 件庭院（models_ext.js cat=庭院）
+    ModelSpec(
+      id: 'm_courtyard_bbq_grill',
+      category: '庭院',
+      label: '烧烤台',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_bbq_grill',
+      specWmm: 1800,
+      specDmm: 918,
+      specHmm: 1000,
+    ),
+    ModelSpec(
+      id: 'm_courtyard_peach_blossom',
+      category: '庭院',
+      label: '桃花树',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_peach_blossom',
+      specWmm: 5039,
+      specDmm: 7464,
+      specHmm: 5000,
+    ),
+    ModelSpec(
+      id: 'm_courtyard_japanese_maple',
+      category: '庭院',
+      label: '日本枫盆景',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_japanese_maple',
+      specWmm: 7903,
+      specDmm: 6971,
+      specHmm: 6999,
+    ),
+    ModelSpec(
+      id: 'm_courtyard_momiji_bonsai',
+      category: '庭院',
+      label: '红枫盆景（曲面精细版）',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_momiji_bonsai',
+      specWmm: 1885,
+      specDmm: 556,
+      specHmm: 1500,
+    ),
+    ModelSpec(
+      id: 'm_courtyard_pavilion',
+      category: '庭院',
+      label: '简欧铝合金凉亭',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_courtyard_pavilion',
+      specWmm: 3800,
+      specDmm: 6450,
+      specHmm: 3000,
+    ),
+    // ---------- 家具（v0.1.37：41 件清洗后 OBJ，地面摆放；模型见 models_ext.js cat=家具）----------
     ModelSpec(
       id: 'm_furn_armoire',
       category: '家具',
@@ -930,13 +855,13 @@ class ModelItems {
     ModelSpec(
       id: 'm_furn_fridge_2',
       category: '家具',
-      label: '冰箱',
+      label: '双门冰箱',
       place: ModelPlace.floor,
       floorKind: FurnitureKind.asset,
       modelId: 'm_furn_fridge_2',
-      specWmm: 611,
-      specDmm: 738,
-      specHmm: 2221,
+      specWmm: 670,
+      specDmm: 650,
+      specHmm: 1900,
     ),
     ModelSpec(
       id: 'm_furn_piano',
@@ -963,13 +888,13 @@ class ModelItems {
     ModelSpec(
       id: 'm_furn_refrigerator',
       category: '家具',
-      label: '冰箱',
+      label: '双开门冰箱',
       place: ModelPlace.floor,
       floorKind: FurnitureKind.asset,
       modelId: 'm_furn_refrigerator',
-      specWmm: 675,
-      specDmm: 574,
-      specHmm: 1476,
+      specWmm: 910,
+      specDmm: 710,
+      specHmm: 1820,
     ),
     ModelSpec(
       id: 'm_furn_piano_stool',
@@ -981,17 +906,6 @@ class ModelItems {
       specWmm: 720,
       specDmm: 760,
       specHmm: 970,
-    ),
-    ModelSpec(
-      id: 'm_furn_frame_vatican',
-      category: '家具',
-      label: '画框',
-      place: ModelPlace.floor,
-      floorKind: FurnitureKind.asset,
-      modelId: 'm_furn_frame_vatican',
-      specWmm: 612,
-      specDmm: 16,
-      specHmm: 479,
     ),
     ModelSpec(
       id: 'm_furn_frame_yosemite',
@@ -1322,6 +1236,40 @@ class ModelItems {
       specWmm: 896,
       specDmm: 515,
       specHmm: 379,
+    ),
+    // 内置用户模型 3 件家具（models_ext.js cat=家具）
+    ModelSpec(
+      id: 'm_furn_cn_round_table',
+      category: '家具',
+      label: '中式圆餐桌',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_furn_cn_round_table',
+      specWmm: 1500,
+      specDmm: 1500,
+      specHmm: 750,
+    ),
+    ModelSpec(
+      id: 'm_furn_tv_wall',
+      category: '家具',
+      label: '电视背景墙',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_furn_tv_wall',
+      specWmm: 5200,
+      specDmm: 450,
+      specHmm: 3000,
+    ),
+    ModelSpec(
+      id: 'm_furn_us_vanity_dressing_table',
+      category: '家具',
+      label: '美式梳妆台（带凳）',
+      place: ModelPlace.floor,
+      floorKind: FurnitureKind.asset,
+      modelId: 'm_furn_us_vanity_dressing_table',
+      specWmm: 1200,
+      specDmm: 1020,
+      specHmm: 1650,
     ),
   ];
 

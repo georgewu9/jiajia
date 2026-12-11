@@ -111,7 +111,7 @@ void main() {
     await tester.tap(find.text('Furniture'));
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 标题：家具 · 卧室（11 件）→ Furniture · Bedroom (11)
+    // 标题：家具 · 卧室（5 件，模块整理删 pantry 移走后）→ Furniture · Bedroom (5)
     expect(find.textContaining('Furniture · Bedroom'), findsOneWidget);
     // 分类 chips 全英文
     expect(find.text('Bedroom'), findsOneWidget);

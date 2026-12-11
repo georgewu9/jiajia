@@ -51,6 +51,12 @@ class ObjData {
   /// 越界/负索引的三角已剔除）。仅供减面器使用，渲染仍走 JS。
   final List<int> tris;
 
+  /// 每三角的 usemtl 组名（与 [tris] **同序**：`[tris]` 每 3 个索引对应
+  /// 本列表 1 项；`null` = 该面出现前没有任何 `usemtl` 行）。
+  /// B 步（用户模型缩略图）用它查 LibModel.mc 分色表。
+  /// 默认空表（旧构造点/减面器产物）= 整件单色，语义不变。
+  final List<String?> faceMtls;
+
   const ObjData({
     required this.vertexCount,
     required this.faceCount,
@@ -60,6 +66,7 @@ class ObjData {
     this.text = '',
     this.verts = const <double>[],
     this.tris = const <int>[],
+    this.faceMtls = const <String?>[],
   });
 
   int get wMm => (bboxW * 1000).round();
@@ -104,6 +111,10 @@ class ObjParser {
     // 减面用几何：v 行的坐标与 f 行扇形三角化后的索引（0 基）。
     final verts = <double>[];
     final tris = <int>[];
+    // B 步：当前生效的 usemtl 组名（null = 还没出现过）；每三角记一份，
+    // 与 [tris] 同序。usemtl 状态跨 g/o 行持续（OBJ 规范：到下一个 usemtl 才切换）。
+    String? activeMtl;
+    final faceMtls = <String?>[];
 
     final lines = text.split('\n');
     // 逐行宽松解析：畸形行（缺分量/非数字/未知指令）直接跳过，不抛异常——
@@ -121,6 +132,30 @@ class ObjParser {
       if (p >= len) continue;
       final tag = line.codeUnitAt(p);
       if (tag == 0x23) continue; // '#'
+      if (tag == 0x75) {
+        // u：只认 `usemtl <组名>`（B 步分色依据）。'usemtl' 必须是完整独立
+        // token（后跟空白或行尾）；组名缺失 → 清成 null（后续面回落主色）。
+        // u 开头的其它指令忽略。
+        bool isWs(int i) =>
+            i >= len ||
+            line.codeUnitAt(i) == 0x20 ||
+            line.codeUnitAt(i) == 0x09 ||
+            line.codeUnitAt(i) == 0x0D;
+        if (p + 6 <= len &&
+            line.substring(p, p + 6) == 'usemtl' &&
+            isWs(p + 6)) {
+          var q = p + 6;
+          while (q < len && isWs(q)) {
+            q++;
+          }
+          final s = q;
+          while (q < len && !isWs(q)) {
+            q++;
+          }
+          activeMtl = q > s ? line.substring(s, q) : null;
+        }
+        continue;
+      }
       if (tag == 0x76 /* v */ || tag == 0x66 /* f */) {
         // 指令必须独占一个 token（"vertex ..." 不算 v 行）
         if (p + 1 < len) {
@@ -207,6 +242,7 @@ class ObjParser {
               ..add(idx[0])
               ..add(idx[k])
               ..add(idx[k + 1]);
+            faceMtls.add(activeMtl);
           }
         }
       }
@@ -227,6 +263,7 @@ class ObjParser {
     }
 
     // 越界索引的三角剔除（闸只数面数/顶点，不校验引用；渲染侧各自跳过）。
+    // faceMtls 必须与剔除后的 tris 保持同序 → 按面下标一并过滤。
     var triOk = true;
     for (var i = 0; i < tris.length; i += 3) {
       final a = tris[i], b = tris[i + 1], c = tris[i + 2];
@@ -236,7 +273,8 @@ class ObjParser {
         break;
       }
     }
-    final cleanTris = triOk ? tris : _dropBadTris(tris, vertexCount);
+    final clean =
+        triOk ? _CleanTris(tris, faceMtls) : _dropBadTris(tris, faceMtls, vertexCount);
 
     return ObjData(
       vertexCount: vertexCount,
@@ -246,7 +284,8 @@ class ObjParser {
       bboxH: h,
       text: text,
       verts: verts,
-      tris: cleanTris,
+      tris: clean.tris,
+      faceMtls: clean.mtls,
     );
   }
 
@@ -263,17 +302,31 @@ class ObjParser {
     return data;
   }
 
-  static List<int> _dropBadTris(List<int> tris, int vertexCount) {
-    final out = <int>[];
+  static _CleanTris _dropBadTris(
+    List<int> tris,
+    List<String?> faceMtls,
+    int vertexCount,
+  ) {
+    final outT = <int>[];
+    final outM = <String?>[];
     for (var i = 0; i + 2 < tris.length; i += 3) {
       final a = tris[i], b = tris[i + 1], c = tris[i + 2];
       if (a < 0 || b < 0 || c < 0) continue;
       if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
-      out
+      outT
         ..add(a)
         ..add(b)
         ..add(c);
+      final fi = i ~/ 3; // 面下标（i 恒为 3 的倍数）
+      outM.add(fi < faceMtls.length ? faceMtls[fi] : null);
     }
-    return out;
+    return _CleanTris(outT, outM);
   }
+}
+
+/// 剔除后的 (三角索引, 面材质) 对：两者严格同序（每 3 个索引 ↔ 1 项）。
+class _CleanTris {
+  final List<int> tris;
+  final List<String?> mtls;
+  const _CleanTris(this.tris, this.mtls);
 }

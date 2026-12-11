@@ -1,7 +1,7 @@
 // 用户模型的「叶子分类」：用户导入时 cat 的取值域。
 //
 // 与 [ModelItems.categories] 的区别：这里只列菜单里看得见的一层叶子
-// （门 / 窗 / 梁柱 / 楼梯 / 特殊墙窗 / 家具 / 庭院 / 用户素材），
+// （门 / 窗 / 梁柱 / 楼梯 / 家具 / 庭院 / 用户素材），
 // 家具再按 subCat 分 5 个 tab（见 FurnitureTabs.cats）。
 //
 // 「无分类」语义（用户素材菜单）：cat 为空、等于「用户素材」、或不是任何
@@ -17,7 +17,6 @@ class ModelLeaves {
   static const String window = '窗';
   static const String columnBeam = '梁柱';
   static const String stair = '楼梯';
-  static const String specialWallWindow = '特殊墙窗';
   static const String furniture = '家具';
   static const String courtyard = '庭院';
   static const String userAssets = '用户素材';
@@ -28,7 +27,6 @@ class ModelLeaves {
     window,
     columnBeam,
     stair,
-    specialWallWindow,
     furniture,
     courtyard,
     userAssets,
@@ -39,7 +37,6 @@ class ModelLeaves {
     window: 'leaf_window',
     columnBeam: 'leaf_column_beam',
     stair: 'leaf_stair',
-    specialWallWindow: 'leaf_special',
     furniture: 'leaf_furniture',
     courtyard: 'leaf_courtyard',
     userAssets: 'leaf_user_assets',
@@ -84,7 +81,6 @@ class ModelLeaves {
     '窗' => window,
     '柱' || '梁' || '台面/五金' => columnBeam,
     '楼梯' => stair,
-    '特殊墙窗' => specialWallWindow,
     '家具' => furniture,
     '庭院' => courtyard,
     _ => null,

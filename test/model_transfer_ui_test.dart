@@ -76,7 +76,7 @@ void main() {
   testWidgets('每个叶子素材菜单都有「导入」按钮', (tester) async {
     await pumpEditor(tester);
     await openModule(tester);
-    for (final cat in ['门', '窗', '梁柱', '楼梯', '特殊墙窗', '庭院']) {
+    for (final cat in ['门', '窗', '梁柱', '楼梯', '庭院']) {
       await tester.tap(find.text(cat));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));

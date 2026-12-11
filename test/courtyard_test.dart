@@ -22,7 +22,6 @@ void main() {
     'm_courtyard_greenhouse': ('温室', 3100, 3100, 2900),
     'm_courtyard_pine': ('松树', 3400, 3760, 6130),
     'm_courtyard_railing': ('栏杆', 4750, 330, 1810),
-    'm_courtyard_sassafras': ('马桑树', 1770, 1520, 2070),
     'm_courtyard_tree': ('庭院树', 7500, 8000, 10000),
     // v0.3.0 庭院 v2 参数化低模（models_ext.js，UV/照片贴图三件）
     'm_garden_pool': ('水池', 3000, 2000, 300),
@@ -30,16 +29,20 @@ void main() {
     'm_garden_path': ('园路', 1200, 600, 30),
     'm_garden_umbrella': ('遮阳伞', 2500, 2500, 2600),
     'm_garden_flowerbed': ('花境', 2000, 800, 450),
-    'm_garden_tree': ('庭院树（照片）', 2000, 2000, 3500),
-    // v0.2.2 庭院树木/灌木三件（models_ext.js，球冠 UV 支持照片）
+    // v0.2.2 庭院灌木两件（models_ext.js，球冠 UV 支持照片）
     'm_courtyard_shrubball': ('灌木球', 800, 800, 1000),
     'm_courtyard_multiball': ('多球造型', 1000, 1000, 2600),
-    'm_courtyard_maple': ('枫树', 2000, 2000, 4500),
     // v0.2.3 欧式水景两件（models_ext.js，多 role UV 拍照贴图）
     'm_courtyard_fountainwall': ('水墙喷泉', 5000, 1200, 3200),
     'm_courtyard_romanbasin': ('罗马石盆', 4000, 2000, 1400),
     // v0.2.4 红枫盆景一件（models_ext.js，纯色块；面数放宽的特别件）
     'm_courtyard_momiji': ('红枫盆景', 1200, 1200, 1500),
+    // 内置用户模型 5 件庭院（models_ext.js cat=庭院）
+    'm_courtyard_bbq_grill': ('烧烤台', 1800, 918, 1000),
+    'm_courtyard_peach_blossom': ('桃花树', 5039, 7464, 5000),
+    'm_courtyard_japanese_maple': ('日本枫盆景', 7903, 6971, 6999),
+    'm_courtyard_momiji_bonsai': ('红枫盆景（曲面精细版）', 1885, 556, 1500),
+    'm_courtyard_pavilion': ('简欧铝合金凉亭', 3800, 6450, 3000),
   };
 
   Future<(ProviderContainer, WidgetTester)> pumpEditorTall(
@@ -63,9 +66,9 @@ void main() {
   }
 
   group('庭院目录', () {
-    test('23 件存在（v0.3.0 +6 / v0.2.2 +3 / v0.2.3 +2 / v0.2.4 +1）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
+    test('25 件存在（模块整理删 sassafras/garden_tree/maple 三件 + 内置用户模型 5 件）、id 集合精确、全部地面摆放 + 显式规格（mm）', () {
       final items = ModelItems.ofCategory('庭院');
-      expect(items.length, 23);
+      expect(items.length, 25);
       expect(items.map((m) => m.id).toSet(), specs.keys.toSet());
       for (final m in items) {
         final s = specs[m.id]!;
@@ -151,7 +154,7 @@ void main() {
   });
 
   group('庭院 UI', () {
-    testWidgets('模块一级有「庭院」入口 → 二级 22 件网格 + CC-BY 角标/署名', (tester) async {
+    testWidgets('模块一级有「庭院」入口 → 二级 25 件网格 + CC-BY 角标/署名', (tester) async {
       await pumpEditorTall(tester);
       await tester.tap(find.text('模块'));
       await tester.pump();
@@ -161,18 +164,18 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（23 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（25 件）'), findsOneWidget);
       // 网格首末件都在（GridView shrinkWrap 全量构建）
       expect(find.text('遮阳棚支架'), findsOneWidget);
       expect(find.text('庭院树'), findsOneWidget);
       expect(find.text('庭院喷泉'), findsOneWidget);
-      // v0.3.0 六件（参数化低模）也在同一网格
+      // v0.3.0 六件（参数化低模）也在同一网格（庭院树（照片）已下线）
       expect(find.text('水池'), findsOneWidget);
-      expect(find.text('庭院树（照片）'), findsOneWidget);
-      // v0.2.2 三件（灌木球 / 多球造型 / 枫树）
+      expect(find.text('庭院树（照片）'), findsNothing);
+      // v0.2.2 两件（灌木球 / 多球造型；枫树已下线）
       expect(find.text('灌木球'), findsOneWidget);
       expect(find.text('多球造型'), findsOneWidget);
-      expect(find.text('枫树'), findsOneWidget);
+      expect(find.text('枫树'), findsNothing);
       // v0.2.3 两件欧式水景
       expect(find.text('水墙喷泉'), findsOneWidget);
       expect(find.text('罗马石盆'), findsOneWidget);

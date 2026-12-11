@@ -34,7 +34,6 @@ SPECS = {
     "m_courtyard_greenhouse": ("温室", 3.10, 3.10, 2.90, 5098),
     "m_courtyard_pine": ("松树", 3.40, 3.76, 6.13, 4500),
     "m_courtyard_railing": ("栏杆", 4.75, 0.33, 1.81, 504),
-    "m_courtyard_sassafras": ("马桑树", 1.77, 1.52, 2.07, 5000),
     "m_courtyard_tree": ("庭院树", 7.50, 8.00, 10.00, 4499),
 }
 
@@ -47,7 +46,7 @@ def plan():
             "x": (i % 4) * 26.0, "y": (i // 4) * 22.0, "rot": 0,
             "sw": w, "sd": d, "sh": h,
         })
-    return {"name": "courtyard12", "walls": [], "openings": [], "items": items}
+    return {"name": "courtyard10", "walls": [], "openings": [], "items": items}
 
 
 def main():

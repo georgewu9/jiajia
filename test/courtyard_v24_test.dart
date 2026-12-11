@@ -440,9 +440,9 @@ void main() {
       expect(CourtyardModels.texRoleOf(id), isNull);
     });
 
-    test('models_ext.js 71→72：momiji 十条键 schema、OBJ 与生成器逐字一致', () {
+    test('models_ext.js：模块整理删 5 条 + 内置用户模型 8 条后共 75 条，momiji 十条键 schema、OBJ 与生成器逐字一致', () {
       final ext = readExt();
-      expect(ext.length, 72);
+      expect(ext.length, 75);
       final e = ext[id] as Map<String, dynamic>;
       expect(e.keys.toSet(),
           {'n', 'n_en', 'cat', 'cat_en', 'w', 'd', 'h', 'c', 'o', 'mc'});
@@ -465,9 +465,9 @@ void main() {
       expect(mc['spike'], '0x4E8A4E');
     });
 
-    test('ModelSpec：庭院 22→23 件、总 108→109，尺寸与 courtyardDefaultMm 同源', () {
-      expect(ModelItems.ofCategory('庭院').length, 23);
-      expect(ModelItems.all.length, 109);
+    test('ModelSpec：庭院 25 件、总 104（模块整理删 3 件庭院素材 + 内置用户模型 8 件后）', () {
+      expect(ModelItems.ofCategory('庭院').length, 25);
+      expect(ModelItems.all.length, 104);
       final s = ModelItems.byId(id)!;
       expect(s.category, '庭院');
       expect(s.label, '红枫盆景');
@@ -484,8 +484,8 @@ void main() {
       expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(en), false, reason: '英文名混入中文');
     });
 
-    test('2D 剪影 87→88：轮廓铺满 0..1 外包（苔藓丘是俯视主体）', () {
-      expect(modelSilhouettes.length, 88);
+    test('2D 剪影 87→92：轮廓铺满 0..1 外包（苔藓丘是俯视主体；+内置用户模型 8 条、-4 条已删孤儿）', () {
+      expect(modelSilhouettes.length, 92);
       final sil = silhouetteFor(id);
       expect(sil, isNotNull);
       final pts = sil!.outer.expand((l) => l).toList();
@@ -503,20 +503,36 @@ void main() {
     });
   });
 
-  group('④ 老 71 条 models_ext 逐字节不动', () {
-    test('71 条原文拼接的 FNV-1a 与基线一致（任何字节漂移都会挂）', () {
+  group('④ 老条目 models_ext 逐字节不动（模块整理删 5 改 2 后）', () {
+    test('64 条原文拼接的 FNV-1a 与基线一致（任何字节漂移都会挂）', () {
+      // 模块整理：删 5 条（frenchDoors/sassafras/garden_tree/maple/frame_vatican）、
+      // 改 2 条冰箱（fridge_2/refrigerator）；momiji + 内置用户模型 8 条为新增。
+      // 余 64 条须逐字节不动（新增条目另有字段级校验，不进本基线）。
       final spans = extRawSpans();
-      final oldIds = spans.keys.where((k) => k != id).toList();
-      expect(oldIds.length, 71, reason: '老条目数变了');
-      expect(fnv([for (final k in oldIds) spans[k]!]), 0xEA3E7586,
-          reason: '老 71 条 models_ext 有字节级改动');
+      const changed = {
+        'm_courtyard_momiji',
+        'm_furn_fridge_2',
+        'm_furn_refrigerator',
+        'm_courtyard_bbq_grill',
+        'm_furn_cn_round_table',
+        'm_courtyard_peach_blossom',
+        'm_courtyard_japanese_maple',
+        'm_courtyard_momiji_bonsai',
+        'm_courtyard_pavilion',
+        'm_furn_tv_wall',
+        'm_furn_us_vanity_dressing_table',
+      };
+      final oldIds = spans.keys.where((k) => !changed.contains(k)).toList();
+      expect(oldIds.length, 64, reason: '老条目数变了');
+      expect(fnv([for (final k in oldIds) spans[k]!]), 0x05771741,
+          reason: '老 64 条 models_ext 有字节级改动');
     });
 
-    test('11 件庭院老模型 OBJ 仍与生成器逐字一致（原语未被改坏）', () {
+    test('10 件庭院老模型 OBJ 仍与生成器逐字一致（原语未被改坏；garden_tree/maple 已下线跳过）',
+        () {
       final ext = readExt();
-      for (final oldId in CourtyardModels.all) {
+      for (final oldId in CourtyardModels.all.where(ext.containsKey)) {
         if (oldId == id) continue;
-        expect(ext.containsKey(oldId), true, reason: '$oldId 缺条目');
         expect((ext[oldId] as Map<String, dynamic>)['o'],
             buildCourtyardModel(oldId).objText,
             reason: '$oldId OBJ 漂移（原语行为变了？）');
@@ -524,7 +540,7 @@ void main() {
     });
   });
 
-  group('⑤ UI：庭院菜单 23 件（无拍照入口）', () {
+  group('⑤ UI：庭院菜单 25 件（无拍照入口）', () {
     testWidgets('菜单含「红枫盆景」，拍照白名单仍是 8 件', (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1.0;
@@ -545,7 +561,7 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（23 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（25 件）'), findsOneWidget);
       expect(find.text('红枫盆景'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

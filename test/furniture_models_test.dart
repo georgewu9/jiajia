@@ -9,7 +9,8 @@ import 'package:jiajia/features/floorplan/domain/model_items.dart';
 import 'package:jiajia/features/floorplan/presentation/floorplan_editor.dart';
 import 'package:jiajia/features/floorplan/state/editor_doc.dart';
 
-/// v0.1.37：42 件清洗后家具 OBJ（models_ext.js cat=家具）挂进「模块 → 家具」二级菜单。
+/// v0.1.37：41 件清洗后家具 OBJ（模块整理删画框 vatican 一件；原 42 件）
+/// + 内置用户模型 3 件后 44 件
 /// 规格以 manifest.json bbox_m（x,z,y）取整毫米；Dart / JS 两边必须一致。
 void main() {
   // id → (中文名, 所属 tab, w×d×h mm, 颜色)
@@ -20,18 +21,17 @@ void main() {
     'm_furn_stool': ('坐凳', '书房', 458, 448, 790, 0x8B6F4E),
     'm_furn_cappa': ('烟罩（cappa，待认）', '其他', 811, 610, 750, 0xC8C8C8),
     'm_furn_flowers': ('插花', '其他', 392, 297, 938, 0x4E7B3A),
-    'm_furn_fridge_2': ('冰箱', '其他', 611, 738, 2221, 0xC8C8C8),
+    'm_furn_fridge_2': ('双门冰箱', '其他', 670, 650, 1900, 0xC8C8C8),
     'm_furn_piano': ('立式钢琴', '其他', 2880, 1140, 2220, 0x3A2A1A),
     'm_furn_potplant': ('盆栽', '其他', 967, 962, 854, 0x4E7B3A),
-    'm_furn_refrigerator': ('冰箱', '其他', 675, 574, 1476, 0xC8C8C8),
+    'm_furn_refrigerator': ('双开门冰箱', '其他', 910, 710, 1820, 0xC8C8C8),
     'm_furn_piano_stool': ('钢琴凳', '其他', 720, 760, 970, 0x8B6F4E),
-    'm_furn_frame_vatican': ('画框', '其他', 612, 16, 479, 0x8A5A2B),
     'm_furn_frame_yosemite': ('画框', '其他', 735, 16, 479, 0x8A5A2B),
     'm_furn_washer_dryer': ('洗烘一体', '其他', 595, 550, 850, 0xC8C8C8),
     'm_furn_upper_cab_2d': ('双门吊柜', '卧室', 675, 393, 600, 0x8B6F4E),
     'm_furn_dresser': ('斗柜', '卧室', 1436, 485, 642, 0x8B6F4E),
     'm_furn_bed': ('双人床', '卧室', 1840, 1970, 650, 0x5C6B7A),
-    'm_furn_pantry': ('食品柜', '卧室', 835, 542, 1569, 0x8B6F4E),
+    'm_furn_pantry': ('食品柜', '客餐厅', 835, 542, 1569, 0x8B6F4E),
     'm_furn_lower_cab_1d': ('单门地柜', '厨卫', 394, 564, 654, 0x8B6F4E),
     'm_furn_upper_cab_1d': ('单门吊柜', '厨卫', 339, 393, 600, 0x8B6F4E),
     'm_furn_lower_cab_2d': ('双门地柜', '厨卫', 729, 564, 654, 0x8B6F4E),
@@ -56,12 +56,16 @@ void main() {
     'm_furn_table_round': ('圆桌', '客餐厅', 959, 950, 751, 0x8B6F4E),
     'm_furn_armchair': ('单人沙发椅', '客餐厅', 1011, 771, 750, 0x5C6B7A),
     'm_furn_table_low': ('矮桌', '客餐厅', 896, 515, 379, 0x8B6F4E),
+    // 内置用户模型 3 件家具（models_ext.js cat=家具）
+    'm_furn_cn_round_table': ('中式圆餐桌', '客餐厅', 1500, 1500, 750, 0x9A9A9A),
+    'm_furn_tv_wall': ('电视背景墙', '客餐厅', 5200, 450, 3000, 0x9A9A9A),
+    'm_furn_us_vanity_dressing_table': ('美式梳妆台（带凳）', '卧室', 1200, 1020, 1650, 0x9A9A9A),
   };
 
-  group('furniture: 家具实模目录（42 件）', () {
+  group('furniture: 家具实模目录（44 件）', () {
     test('id 集合精确 + 全部地面摆放 + 显式规格（mm）', () {
       final items = ModelItems.ofCategory('家具');
-      expect(items.length, 42);
+      expect(items.length, 44);
       expect(items.map((m) => m.id).toSet(), specs.keys.toSet());
       for (final m in items) {
         final s = specs[m.id]!;
@@ -77,8 +81,8 @@ void main() {
         expect(m.credit, isNull);
         expect(m.offFloorMm, isNull, reason: '${m.id} 家具落地（只有庭院 awning 吊装）');
       }
-      // 42 件 id 无重复（同名 OBJ 只落一条 spec）
-      expect(ModelItems.all.where((m) => m.category == '家具').length, 42);
+      // 44 件 id 无重复（同名 OBJ 只落一条 spec）
+      expect(ModelItems.all.where((m) => m.category == '家具').length, 44);
     });
 
     test('每件都在 furniture_tabs 里出现≥1 次，且出现的 tab 与清单一致', () {
@@ -94,7 +98,7 @@ void main() {
       }
     });
 
-    test('models_ext.js 含全部 42 个 key，w/d/h（米）与 Dart 规格同步', () {
+    test('models_ext.js 含全部 41 个 key，w/d/h（米）与 Dart 规格同步', () {
       final f = File('assets/web/models_ext.js');
       expect(f.existsSync(), true);
       final js = f.readAsStringSync();
@@ -133,7 +137,7 @@ void main() {
     });
   });
 
-  group('furniture UI: 42 件都能在抽屉里找到并落到画布', () {
+  group('furniture UI: 44 件都能在抽屉里找到并落到画布', () {
     Future<ProviderContainer> pumpEditorTall(WidgetTester tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1.0;
@@ -214,7 +218,7 @@ void main() {
       expect(it.sizeH, closeTo(0.654, 0.0001));
     });
 
-    testWidgets('其他 10 件 tile 全部可见（含待认名字两条）', (tester) async {
+    testWidgets('其他 9 件 tile 全部可见（含待认名字两条）', (tester) async {
       await pumpEditorTall(tester);
       await tester.tap(find.widgetWithText(ActionChip, '模块'));
       await tester.pump();
@@ -227,7 +231,7 @@ void main() {
       await tester.tap(find.widgetWithText(ChoiceChip, '其他'));
       await tester.pump();
       for (final label in [
-        '烟罩（cappa，待认）', '插花', '冰箱', '立式钢琴', '盆栽',
+        '烟罩（cappa，待认）', '插花', '双门冰箱', '双开门冰箱', '立式钢琴', '盆栽',
         '钢琴凳', '画框', '洗烘一体',
       ]) {
         expect(find.text(label), findsWidgets, reason: '其他缺 $label');

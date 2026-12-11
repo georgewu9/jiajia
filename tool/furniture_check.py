@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""v0.1.37 家具 42 件实模回归探针（无头 Chromium + 本地 http.server，套路同 tool/courtyard_check.py）。
+"""v0.1.37 家具实模回归探针（模块整理后 41 件；无头 Chromium + 本地 http.server，套路同 tool/courtyard_check.py）。
 
 验证：
-  1) 42 件 kind=asset + model=m_furn_* 地面摆放 → 每件 mesh 顶点 >10（实模不是占位盒）
+  1) 41 件 kind=asset + model=m_furn_* 地面摆放 → 每件 mesh 顶点 >10（实模不是占位盒）
   2) 世界尺寸 ≈ ModelSpec 规格（米），误差 <0.05m
   3) 三角面数（= 非索引 geometry 顶点数 / 3）与 manifest 面数逐个对比并打印
   4) window.JJ_EXT_MODELS 缺席（旧包升级）→ 全部回占位盒，页面不抛异常
@@ -32,12 +32,11 @@ SPECS = {
     "m_furn_stool": ("坐凳", 0.458, 0.448, 0.790, 4498),
     "m_furn_cappa": ("烟罩（cappa，待认）", 0.811, 0.610, 0.750, 76),
     "m_furn_flowers": ("插花", 0.392, 0.297, 0.938, 4500),
-    "m_furn_fridge_2": ("冰箱", 0.611, 0.738, 2.221, 124),
+    "m_furn_fridge_2": ("双门冰箱", 0.670, 0.650, 1.900, 124),
     "m_furn_piano": ("立式钢琴", 2.880, 1.140, 2.220, 160),
     "m_furn_potplant": ("盆栽", 0.967, 0.962, 0.854, 4506),
-    "m_furn_refrigerator": ("冰箱", 0.675, 0.574, 1.476, 574),
+    "m_furn_refrigerator": ("双开门冰箱", 0.910, 0.710, 1.820, 574),
     "m_furn_piano_stool": ("钢琴凳", 0.720, 0.760, 0.970, 156),
-    "m_furn_frame_vatican": ("画框", 0.612, 0.016, 0.479, 112),
     "m_furn_frame_yosemite": ("画框", 0.735, 0.016, 0.479, 112),
     "m_furn_washer_dryer": ("洗烘一体", 0.595, 0.550, 0.850, 1216),
     "m_furn_upper_cab_2d": ("双门吊柜", 0.675, 0.393, 0.600, 3294),
@@ -79,7 +78,7 @@ def plan():
             "x": (i % 6) * 4.0, "y": (i // 6) * 3.2, "rot": 0,
             "sw": w, "sd": d, "sh": h,
         })
-    return {"name": "furniture42", "walls": [], "openings": [], "items": items}
+    return {"name": "furniture41", "walls": [], "openings": [], "items": items}
 
 
 def main():

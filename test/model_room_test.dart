@@ -109,19 +109,18 @@ void main() {
   });
 
   group('model: 模型目录（原 app 图标）', () {
-    test('目录齐 + 109 件（v0.3.0 庭院 v2 +6；v0.2.2 +3；v0.2.3 +2；v0.2.4 +1）', () {
+    test('目录齐 + 104 件（96 件基线 + 内置用户模型 8 件；删13条：menjin/yimen/yakou/yimen_huadong/m_frenchDoors/piaochuang/huxingchuang/huxiangqiang/huxiangchuang/m_courtyard_sassafras/m_garden_tree/m_courtyard_maple/m_furn_frame_vatican；特殊墙窗分类下线）', () {
       expect(ModelItems.categories,
-          ['门', '窗', '柱', '梁', '楼梯', '台面/五金', '特殊墙窗', '庭院', '家具']);
-      expect(ModelItems.all.length, 109);
-      expect(ModelItems.ofCategory('门').length, 11);
-      expect(ModelItems.ofCategory('窗').length, 8);
+          ['门', '窗', '柱', '梁', '楼梯', '台面/五金', '庭院', '家具']);
+      expect(ModelItems.all.length, 104);
+      expect(ModelItems.ofCategory('门').length, 6);
+      expect(ModelItems.ofCategory('窗').length, 6);
       expect(ModelItems.ofCategory('柱').length, 2);
       expect(ModelItems.ofCategory('梁').length, 5); // 梁/风管/包管道/裸管/地台
       expect(ModelItems.ofCategory('楼梯').length, 4);
       expect(ModelItems.ofCategory('台面/五金').length, 12);
-      expect(ModelItems.ofCategory('特殊墙窗').length, 2);
-      expect(ModelItems.ofCategory('庭院').length, 23);
-      expect(ModelItems.ofCategory('家具').length, 42);
+      expect(ModelItems.ofCategory('庭院').length, 25);
+      expect(ModelItems.ofCategory('家具').length, 44);
       // 梁柱菜单 = 柱 + 梁 = 7 件（台面/五金 12 件不再进该菜单）
       final liangzhu = ModelItems.byCategories(['柱', '梁']);
       expect(liangzhu.length, 7);
@@ -156,15 +155,15 @@ void main() {
       await tester.tap(find.text('模块'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // 一级：6 入口
+      // 一级：6 入口（拆改/特殊墙窗已下线）
       expect(find.text('门'), findsOneWidget);
-      expect(find.text('拆改'), findsOneWidget);
-      expect(find.text('特殊墙窗'), findsOneWidget);
+      expect(find.text('拆改'), findsNothing);
+      expect(find.text('特殊墙窗'), findsNothing);
       // 二级：门（含门洞）
       await tester.tap(find.text('门'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('门 · 素材（11 件）'), findsOneWidget);
+      expect(find.text('门 · 素材（6 件）'), findsOneWidget);
       expect(find.text('门洞'), findsOneWidget);
       // 返回一级 → 楼梯（含平台）
       await tester.tap(find.text('← 模块'));
@@ -198,7 +197,7 @@ void main() {
       await tester.tap(find.text('门'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('单开门'));
+      await tester.tap(find.text('标准单门'));
       await tester.pump();
       expect(find.text('选择'), findsOneWidget); // 工具条仍在
 
@@ -215,7 +214,7 @@ void main() {
       final plan2 = container.read(editorDocProvider).plan;
       expect(plan2.openings.length, 1);
       final o = plan2.openings.values.first;
-      expect(o.width, closeTo(0.9, 0.01));
+      expect(o.width, closeTo(0.91, 0.01)); // m_door1 标准单门 910mm
       expect(o.kind, OpeningKind.door);
     });
 

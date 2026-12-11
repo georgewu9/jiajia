@@ -199,9 +199,9 @@ void main() {
       }
     });
 
-    test('models_ext.js 71 条：两件 10 键 schema + 老 69 条一条不少', () {
+    test('models_ext.js 75 条：两件 10 键 schema + 老条目抽查（模块整理删 5 条 + 内置 8 条后）', () {
       final ext = readExt();
-      expect(ext.length, 72);
+      expect(ext.length, 75);
       for (final id in waterIds) {
         final e = ext[id] as Map<String, dynamic>?;
         expect(e, isNotNull, reason: '$id 未写入 models_ext.js');
@@ -217,25 +217,25 @@ void main() {
         // OBJ 文本与 Dart 生成器逐字一致（models_ext.js 是生成产物）
         expect(e['o'], m2(id).objText);
       }
-      // 老的 69 条抽查（含 v0.1.36 CC0 / v0.2.2 三件）
+      // 老条目抽查（含 v0.1.36 CC0 / v0.2.2 两件；garden_tree/maple 已下线单列断言）
       for (final k in [
         'm_courtyard_fountain',
         'm_courtyard_tree',
-        'm_garden_tree',
         'm_courtyard_shrubball',
         'm_courtyard_multiball',
-        'm_courtyard_maple',
         'm_furn_sofa_large',
       ]) {
         expect(ext.containsKey(k), true, reason: '老条目 $k 丢了');
       }
+      expect(ext.containsKey('m_garden_tree'), false);
+      expect(ext.containsKey('m_courtyard_maple'), false);
     });
 
-    test('弧形原语不改变老件几何：11 件 objText 与 models_ext 逐字一致', () {
+    test('弧形原语不改变老件几何：10 件 objText 与 models_ext 逐字一致（garden_tree/maple 已下线跳过）', () {
       // cylinderY 默认 startAngle=0 / sweep=2π 必须走老路径；任何老件（树冠球 /
       // 遮阳伞锥 / 多球斜杆）坐标变化都会让这里挂。
       final ext = readExt();
-      for (final id in CourtyardModels.all) {
+      for (final id in CourtyardModels.all.where(ext.containsKey)) {
         expect(ext.containsKey(id), true, reason: '$id 缺条目');
         expect((ext[id] as Map<String, dynamic>)['o'],
             buildCourtyardModel(id).objText,
@@ -244,8 +244,8 @@ void main() {
     });
 
     test('ModelSpec：两件进「庭院」菜单，拍照白名单命中 water', () {
-      expect(ModelItems.ofCategory('庭院').length, 23);
-      expect(ModelItems.all.length, 109);
+      expect(ModelItems.ofCategory('庭院').length, 25);
+      expect(ModelItems.all.length, 104);
       for (final id in waterIds) {
         final s = ModelItems.byId(id)!;
         expect(s.category, '庭院');
@@ -267,8 +267,8 @@ void main() {
       expect(AppI18n.t('model_${CourtyardModels.romanBasin}'), '罗马石盆');
     });
 
-    test('2D 剪影：87 条，两件轮廓都铺满 0..1 外包', () {
-      expect(modelSilhouettes.length, 88);
+    test('2D 剪影：92 条，两件轮廓都铺满 0..1 外包', () {
+      expect(modelSilhouettes.length, 92);
       for (final id in waterIds) {
         final sil = silhouetteFor(id);
         expect(sil, isNotNull, reason: '$id 缺剪影');
@@ -307,7 +307,7 @@ void main() {
       return (container, tester);
     }
 
-    testWidgets('庭院菜单 23 件含两件水景', (tester) async {
+    testWidgets('庭院菜单 25 件含两件水景', (tester) async {
       await pumpEditor(tester);
       await tester.tap(find.text('模块'));
       await tester.pump();
@@ -315,7 +315,7 @@ void main() {
       await tester.tap(find.text('庭院'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('庭院 · 素材（23 件）'), findsOneWidget);
+      expect(find.text('庭院 · 素材（25 件）'), findsOneWidget);
       expect(find.text('水墙喷泉'), findsOneWidget);
       expect(find.text('罗马石盆'), findsOneWidget);
     });

@@ -96,7 +96,9 @@ class FurnitureTabs {
     return k == null ? c : t(k);
   }
 
-  /// 分类 → 引用串列表。数量：6 / 12 / 4 / 19 / 10（共 51 条，44 条实模引用 + 7 条 kind）。
+  /// 分类 → 引用串列表。数量：6 / 15 / 4 / 19 / 9（共 53 条，46 条实模引用 + 7 条 kind）。
+  /// 内置用户模型：梳妆台入卧室（+1）、中式圆餐桌+电视背景墙入客餐厅（+2）；
+  /// 5 件庭院件走庭院模块（category='庭院' 动态列表），不在本表。
   static const Map<String, List<String>> items = {
     '卧室': [
       'kind:bed',
@@ -104,7 +106,7 @@ class FurnitureTabs {
       'model:m_furn_upper_cab_2d',
       'model:m_furn_dresser',
       'model:m_furn_bed',
-      'model:m_furn_pantry',
+      'model:m_furn_us_vanity_dressing_table',
     ],
     '客餐厅': [
       'kind:sofa',
@@ -119,6 +121,9 @@ class FurnitureTabs {
       'model:m_furn_table_round',
       'model:m_furn_armchair',
       'model:m_furn_table_low',
+      'model:m_furn_pantry',
+      'model:m_furn_cn_round_table',
+      'model:m_furn_tv_wall',
     ],
     '书房': [
       'model:m_furn_armoire',
@@ -155,7 +160,6 @@ class FurnitureTabs {
       'model:m_furn_potplant',
       'model:m_furn_refrigerator',
       'model:m_furn_piano_stool',
-      'model:m_furn_frame_vatican',
       'model:m_furn_frame_yosemite',
       'model:m_furn_washer_dryer',
     ],

@@ -14,7 +14,6 @@ void main() {
   const doorIds = {
     'm_door1',
     'm_frontDoorDark',
-    'm_frenchDoors',
     'm_thick_double_2x4',
     'm_doorGlassPanels',
   };
@@ -27,13 +26,12 @@ void main() {
     'm_doorGlassPanels': (0.77, 0.11, 2.06, 0x4A90D9),
     'm_thick_double_2x4': (1.60, 0.23, 2.10, 0x7A5230),
     'm_frontDoorDark': (0.91, 0.24, 2.10, 0x3A3A3A),
-    'm_frenchDoors': (0.91, 0.14, 2.10, 0x8A5A2B),
     'm_window_deep': (1.05, 0.60, 1.50, 0x4A90D9),
     'm_window_double_sill': (1.23, 0.25, 1.10, 0x4A90D9),
   };
 
   group('model_ext: 门窗 CC0 素材目录', () {
-    test('门 5 件 / 窗 2 件，modelId 全在 models_ext id 集合内', () {
+    test('门 4 件 / 窗 2 件，modelId 全在 models_ext id 集合内', () {
       final doors = ModelItems.ofCategory('门')
           .where((m) => m.modelId != null)
           .toList();
@@ -42,7 +40,7 @@ void main() {
           .toList();
       expect(doors.map((m) => m.id).toSet(), doorIds);
       expect(windows.map((m) => m.id).toSet(), windowIds);
-      expect(doors.length, 5);
+      expect(doors.length, 4);
       expect(windows.length, 2);
       for (final m in [...doors, ...windows]) {
         expect(allIds.contains(m.id), true, reason: '${m.id} 不在 id 清单');
@@ -62,18 +60,13 @@ void main() {
       }
     });
 
-    test('入户大门/法式门缺省 910×2100（v0.1.35），其余 5 件不动', () {
+    test('入户大门缺省 910×2100（v0.1.35），其余 5 件不动', () {
       ModelSpec byId(String id) => ModelItems.all.firstWhere((m) => m.id == id);
       final fd = byId('m_frontDoorDark');
       expect(fd.defaultWmm, 910);
       expect(fd.heightMm, 2100);
       expect(fd.doorType, DoorType.single);
       expect(fd.specText.contains('910×2100'), true, reason: '面板规格文案');
-      final fr = byId('m_frenchDoors');
-      expect(fr.defaultWmm, 910);
-      expect(fr.heightMm, 2100);
-      expect(fr.doorType, DoorType.double);
-      expect(fr.specText.contains('910×2100'), true, reason: '面板规格文案');
       // 其余 5 件规格禁止漂移（回归）
       expect(byId('m_door1').defaultWmm, 910);
       expect(byId('m_door1').heightMm, 2140);
@@ -87,7 +80,7 @@ void main() {
       expect(byId('m_window_double_sill').heightMm, 1100);
     });
 
-    test('assets/web/models_ext.js 含全部 7 个 key + 规格字段', () {
+    test('assets/web/models_ext.js 含全部 6 个 key + 规格字段', () {
       final f = File('assets/web/models_ext.js');
       expect(f.existsSync(), true, reason: 'models_ext.js 必须随 assets/web/ 打包');
       final js = f.readAsStringSync();
@@ -113,10 +106,6 @@ void main() {
       expect(
           js.contains(
               '"m_frontDoorDark":{"n":"入户大门","cat":"门","w":0.91,"d":0.24,"h":2.10,'),
-          true);
-      expect(
-          js.contains(
-              '"m_frenchDoors":{"n":"法式门","cat":"门","w":0.91,"d":0.14,"h":2.10,'),
           true);
       // OBJ 原文完整（door1 392934 字节，JS parseOBJ 无截断）
       expect(js.contains('m_door1'), true);

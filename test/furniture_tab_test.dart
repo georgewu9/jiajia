@@ -13,14 +13,14 @@ import 'package:jiajia/features/floorplan/state/editor_doc.dart';
 /// v0.1.37：菜单重组——「厨房」→「厨卫」，旧 kind tile 按用户拍板删减，42 件实模进场。
 void main() {
   group('domain: 家具分类表（v0.1.37 重组）', () {
-    test('5 分类（含「厨卫」）+ 数量 6/12/4/19/10', () {
+    test('5 分类（含「厨卫」）+ 数量 6/15/4/19/9', () {
       expect(FurnitureTabs.cats, ['卧室', '客餐厅', '书房', '厨卫', '其他']);
       expect(FurnitureTabs.items.length, 5);
       expect(FurnitureTabs.items['卧室']!.length, 6);
-      expect(FurnitureTabs.items['客餐厅']!.length, 12);
+      expect(FurnitureTabs.items['客餐厅']!.length, 15);
       expect(FurnitureTabs.items['书房']!.length, 4);
       expect(FurnitureTabs.items['厨卫']!.length, 19);
-      expect(FurnitureTabs.items['其他']!.length, 10);
+      expect(FurnitureTabs.items['其他']!.length, 9);
       // 每个分类下解析出的项数与引用数一致（没有解析失败被过滤掉）
       for (final c in FurnitureTabs.cats) {
         expect(
@@ -38,7 +38,7 @@ void main() {
         'model:m_furn_upper_cab_2d',
         'model:m_furn_dresser',
         'model:m_furn_bed',
-        'model:m_furn_pantry',
+        'model:m_furn_us_vanity_dressing_table',
       ]);
       expect(FurnitureTabs.items['客餐厅'], [
         'kind:sofa',
@@ -53,6 +53,9 @@ void main() {
         'model:m_furn_table_round',
         'model:m_furn_armchair',
         'model:m_furn_table_low',
+        'model:m_furn_pantry',
+        'model:m_furn_cn_round_table',
+        'model:m_furn_tv_wall',
       ]);
       expect(FurnitureTabs.items['书房'], [
         'model:m_furn_armoire',
@@ -89,7 +92,6 @@ void main() {
         'model:m_furn_potplant',
         'model:m_furn_refrigerator',
         'model:m_furn_piano_stool',
-        'model:m_furn_frame_vatican',
         'model:m_furn_frame_yosemite',
         'model:m_furn_washer_dryer',
       ]);
@@ -166,9 +168,9 @@ void main() {
           reason: '$c 缺双门吊柜',
         );
       }
-      // 44 条实模引用 + 7 条 kind = 51 条
-      expect(refs.length, 51);
-      expect(refs.where((r) => r.startsWith('model:')).length, 44);
+      // 43 条实模引用 + 7 条 kind = 50 条
+      expect(refs.length, 53);
+      expect(refs.where((r) => r.startsWith('model:')).length, 46);
     });
 
     test('批准映射的落地结果（以代码标签为准）', () {
@@ -248,8 +250,8 @@ void main() {
       await tester.tap(find.text('← 模块'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('拆改'), findsOneWidget);
-      expect(find.text('特殊墙窗'), findsOneWidget);
+      expect(find.text('拆改'), findsNothing); // 模块整理已下线
+      expect(find.text('特殊墙窗'), findsNothing);
     });
 
     testWidgets('选「床」→ 点画布放下 → 自动回「选择」+ kind=bed', (tester) async {

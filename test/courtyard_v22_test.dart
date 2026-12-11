@@ -18,15 +18,15 @@ import 'package:jiajia/features/floorplan/state/courtyard_tex_store.dart';
 import 'package:jiajia/features/floorplan/state/editor_doc.dart';
 
 /// 庭院 v0.2.2（v2.2）验收：
-///   ① 灌木球 / 多球造型 / 枫树：顶点预算、bbox=spec、球冠 UV、菜单/剪影/配色；
-///   ② 离地高度：_usesMmFloorLift 通用门控覆盖新三件（顺带 v0.2.1 六件），
+///   ① 灌木球 / 多球造型：顶点预算、bbox=spec、球冠 UV、菜单/剪影/配色
+///      （模块整理已下线枫树 m_courtyard_maple 与庭院树（照片）m_garden_tree）；
+///   ② 离地高度：_usesMmFloorLift 通用门控覆盖新两件（顺带 v0.2.1 六件），
 ///      改 500mm 后 offFloorMm / setPlan payload off=500；
 ///   ③ 贴图 GC：删除物品回收独占 tex，共享文件保留（单元 + 面板删除实测）。
 void main() {
   const newIds = [
     CourtyardModels.shrubBall,
     CourtyardModels.multiBall,
-    CourtyardModels.maple,
   ];
 
   Map<String, dynamic> readExt() {
@@ -36,7 +36,7 @@ void main() {
     return jsonDecode(txt.substring(start, end)) as Map<String, dynamic>;
   }
 
-  group('① 三件新低模：顶点预算 / bbox / UV / 剪影', () {
+  group('① 两件新低模：顶点预算 / bbox / UV / 剪影', () {
     test('每件 <800 顶点，bbox 与 spec 偏差 ≤5mm，crown 全带 vt', () {
       for (final id in newIds) {
         final m = buildCourtyardModel(id);
@@ -146,9 +146,9 @@ void main() {
       expect(AppI18n.t('model_$id', lang: 'en').contains('Multi-ball'), true);
     });
 
-    test('models_ext.js：66→71→72 条，三条 10 键 schema + cat=庭院', () {
+    test('models_ext.js：模块整理删 5 条 + 内置用户模型 8 条后共 75 条，两件 10 键 schema + cat=庭院', () {
       final ext = readExt();
-      expect(ext.length, 72, reason: 'v0.2.3 +2 水景 / v0.2.4 +1 红枫盆景后总条目数');
+      expect(ext.length, 75, reason: '模块整理删除 5 条（frenchDoors/sassafras/garden_tree/maple/frame_vatican）后 67 条 + 内置用户模型 8 条');
       for (final id in newIds) {
         final e = ext[id] as Map<String, dynamic>?;
         expect(e, isNotNull, reason: '$id 未写入 models_ext.js');
@@ -159,12 +159,13 @@ void main() {
         expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(e['n'] as String), true);
         expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(e['n_en'] as String), false);
       }
-      // 旧 66 条一条不少
-      expect(ext.containsKey('m_garden_tree'), true);
+      // 模块整理删除的条目不在 JS 里（garden_tree / maple 已下线）
+      expect(ext.containsKey('m_garden_tree'), false);
+      expect(ext.containsKey('m_courtyard_maple'), false);
       expect(ext.containsKey('m_courtyard_fountain'), true);
     });
 
-    test('ModelSpec：三件进「庭院」菜单，photo 白名单按 crown 命中', () {
+    test('ModelSpec：两件进「庭院」菜单，photo 白名单按 crown 命中', () {
       for (final id in newIds) {
         final s = ModelItems.byId(id);
         expect(s, isNotNull, reason: '$id 缺 ModelSpec');
@@ -184,16 +185,10 @@ void main() {
             false,
             reason: '$id 英文名混入中文');
       }
-      // 枫树默认秋红档（crown 主色为红色系）
-      final maple = buildCourtyardModel(CourtyardModels.maple);
-      final c = int.parse(maple.roleColors['crown']!.substring(2), radix: 16);
-      final r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-      expect(r, greaterThan(g), reason: '枫树主色应偏红');
-      expect(r, greaterThan(b), reason: '枫树主色应偏红');
     });
 
-    test('2D 剪影：生成器 87→88 条，三件都有非空外轮廓', () {
-      expect(modelSilhouettes.length, 88);
+    test('2D 剪影：生成器补齐至 92 条（+内置用户模型 8 条，-4 条已删孤儿），三件都有非空外轮廓', () {
+      expect(modelSilhouettes.length, 92);
       for (final id in newIds) {
         final sil = silhouetteFor(id);
         expect(sil, isNotNull, reason: '$id 缺剪影');
@@ -286,12 +281,12 @@ void main() {
       return iid;
     }
 
-    testWidgets('新建 m_courtyard_maple：面板有离地高度，改 500mm → off=500 入 payload',
+    testWidgets('新建灌木球：面板有离地高度，改 500mm → off=500 入 payload',
         (tester) async {
       final (container, _) = await pumpEditor(tester);
       final roomC = await makeRoom(tester, container);
       final iid = await addItemAndOpen(
-          tester, container, CourtyardModels.maple, roomC);
+          tester, container, CourtyardModels.shrubBall, roomC);
 
       // 面板「离地高度」行可见（±50 步进按钮 + 输入框 label）
       expect(find.byKey(const ValueKey('lift_plus')), findsOneWidget);
@@ -314,7 +309,7 @@ void main() {
           .cast<Map<String, dynamic>>()
           .firstWhere((e) => e['id'] == iid);
       expect(row['off'], 500, reason: 'setPlan payload 缺 off=500');
-      expect(row['model'], CourtyardModels.maple);
+      expect(row['model'], CourtyardModels.shrubBall);
 
       // viewer 侧确实按 off/1000 抬高
       final js = File('assets/web/viewer.js').readAsStringSync();
@@ -324,7 +319,7 @@ void main() {
           .contains('final data = plan.toJson();'), true);
     });
 
-    testWidgets('新三件面板出现拍照入口（crown 白名单自动生效）', (tester) async {
+    testWidgets('新两件面板出现拍照入口（crown 白名单自动生效）', (tester) async {
       final (container, _) = await pumpEditor(tester);
       final roomC = await makeRoom(tester, container);
       for (final id in newIds) {
@@ -374,7 +369,7 @@ void main() {
           id: id,
           kind: FurnitureKind.asset,
           pos: const Vec2(0, 0),
-          modelId: CourtyardModels.maple,
+          modelId: CourtyardModels.shrubBall,
           tex: tex,
         );
 
@@ -467,7 +462,7 @@ void main() {
             id: id,
             kind: FurnitureKind.asset,
             pos: pos,
-            modelId: CourtyardModels.maple,
+            modelId: CourtyardModels.shrubBall,
             sizeW: 0.6,
             sizeD: 0.6,
             sizeH: 1.0,

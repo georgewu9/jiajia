@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
@@ -16,6 +17,7 @@ import '../domain/courtyard_models.dart';
 import '../domain/floor_plan.dart';
 import '../domain/furniture_tabs.dart';
 import '../domain/import_unit.dart';
+import '../domain/lib_thumb.dart';
 import '../domain/model_assets.dart';
 import '../domain/model_items.dart';
 import '../domain/model_leaves.dart';
@@ -658,10 +660,9 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
   }
 
 
-  // ---------------- 模块（二级菜单：门/窗/梁柱/楼梯/拆改/特殊墙窗/家具） ----------------
+  // ---------------- 模块（二级菜单：门/窗/梁柱/楼梯/家具/庭院） ----------------
 
-  /// 模块一级菜单：7 个入口 → 二级素材网格 / 家具抽屉 / 拆改面板。
-  /// 模块一级菜单：素材入口（门/窗/梁柱/楼梯/特殊墙窗/家具/庭院）+ 拆改，
+  /// 模块一级菜单：素材入口（门/窗/梁柱/楼梯/家具/庭院），
   /// v0.1.38 新增三个模型搬运入口：全量导出 / 全量导入 / 用户素材。
   void _openModuleSheet() {
     showModalBottomSheet(
@@ -722,16 +723,7 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
                     ModelItems.ofCategory('楼梯'),
                   ),
                 ),
-                _moduleEntry(t('renovate'), Icons.call_split, _openRenovSheet),
-                _moduleEntry(
-                  ModelLeaves.labelOf(ModelLeaves.specialWallWindow),
-                  Icons.opacity,
-                  () => _openModuleModelsSheet(
-                    ModelLeaves.specialWallWindow,
-                    ModelItems.ofCategory('特殊墙窗'),
-                  ),
-                ),
-                // v0.1.31：第 7 入口「家具」→ 单 sheet（5 分类 chips + 素材网格）
+                // v0.1.31：第 5 入口「家具」→ 单 sheet（5 分类 chips + 素材网格）
                 _moduleEntry(t('leaf_furniture'), Icons.bed, _openFurnitureSheet),
                 // v0.1.36：第 8 入口「庭院」→ 11 件 CC0/CC-BY 庭院 OBJ
                 _moduleEntry(
@@ -798,7 +790,7 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
     );
   }
 
-  /// 模块二级：素材网格（门/窗/梁柱/楼梯/特殊墙窗/庭院 共用）。
+  /// 模块二级：素材网格（门/窗/梁柱/楼梯/庭院 共用）。
   /// 网格 = 导入 tile + 系统素材 + 本叶子分类下的用户模型；长按 tile 导出单件 JSON。
   void _openModuleModelsSheet(String cat, List<ModelSpec> items, {String? subCat}) {
     Navigator.pop(context); // 收一级菜单
@@ -1015,106 +1007,6 @@ class _FloorplanEditorPageState extends ConsumerState<FloorplanEditorPage> {
           FurnitureCatalog.labelOf(k);
     }
     return FurnitureCatalog.labelOf(k);
-  }
-
-  /// 模块 → 拆改：分房间（先做）/ 合并房间（待上线）。
-  void _openRenovSheet() {
-    Navigator.pop(context);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: JiajiaColors.surface,
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.4,
-        minChildSize: 0.35,
-        maxChildSize: 0.6,
-        builder: (c, sc) => ListView(
-          controller: sc,
-          padding: const EdgeInsets.all(16),
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t('renovate'),
-                    style: TextStyle(
-                      color: JiajiaColors.text1,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _openModuleSheet();
-                  },
-                  child: Text(t('back_to_module'), style: const TextStyle(fontSize: 12)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _renovOption(t('split_room_option'), t('split_room_hint'), true, () {
-              Navigator.pop(context);
-              _splitSelectedRoom();
-            }),
-            const SizedBox(height: 8),
-            _renovOption(t('merge_room_option'), t('merge_room_hint'), false, () {}),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _renovOption(String title, String hint, bool enabled, VoidCallback onTap) {
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: JiajiaColors.raised,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: JiajiaColors.line),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: enabled ? JiajiaColors.text1 : JiajiaColors.text3,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(hint, style: const TextStyle(color: JiajiaColors.text2, fontSize: 11)),
-                ],
-              ),
-            ),
-            Icon(
-              Icons.chevron_right,
-              size: 18,
-              color: enabled ? JiajiaColors.accent : JiajiaColors.text3,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 拆改·分房间：选中房间 → 拆房对话框；未选 → 提示先选。
-  void _splitSelectedRoom() {
-    final i = _roomIndexOf();
-    if (i == null) {
-      _toast(t('split_need_room'));
-      return;
-    }
-    _openSplitDialog(i);
   }
 
   /// 进入放置模式：门/窗 → 点墙开洞；柱/楼梯/台面五金 → 点地面摆放。
@@ -4867,11 +4759,13 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
 
   Widget _builtinTile(FurnitureTabItem it) {
     final m = it.model;
+    final thumbMid = m?.modelId;
     return ModelTile(
       key: ValueKey('tile_${it.ref}'),
       label: it.label,
       specText: it.specText,
       iconPath: it.icon,
+      thumbPath: thumbMid == null ? null : 'assets/models3d/thumb_$thumbMid.png',
       fallbackIcon: _iconOf(it),
       credit: m?.credit,
       onTap: () {
@@ -4933,6 +4827,7 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
       key: ValueKey('lib_tile_${m.id}'),
       label: m.name,
       specText: it.specText,
+      leadingOverride: _LibThumbImage(m),
       fallbackIcon: Icons.view_in_ar,
       isUser: true,
       onTap: () {
@@ -5104,6 +4999,8 @@ class _FurnitureTabSheetState extends State<_FurnitureTabSheet> {
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
               mainAxisSpacing: 8,
+              // 64px 缩略图 + 双行小字 + CC-BY 角标需 ~124 高，固定格高防溢出。
+              mainAxisExtent: 136,
             ),
             itemCount: 1 + builtins.length + libs.length,
             itemBuilder: (_, j) {
@@ -6676,6 +6573,74 @@ Future<_ModelImportOutcome> _autoImportObj({
   }
 }
 
+/// B 步：用户模型缩略图（运行时渲染缓存）。挂载时触发 [LibThumb.generate]
+/// （命中缓存直接读文件，未命中异步渲染落盘）；生成中/失败显示占位图标
+/// [Icons.view_in_ar]（与老行为一致），成功换成 64×64 的 [Image.file]。
+/// 失败（generate 返回 null 或读图报错）停占位、不重试刷屏。
+class _LibThumbImage extends StatefulWidget {
+  final LibModel model;
+  const _LibThumbImage(this.model);
+
+  @override
+  State<_LibThumbImage> createState() => _LibThumbImageState();
+}
+
+class _LibThumbImageState extends State<_LibThumbImage> {
+  File? _file;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(_LibThumbImage old) {
+    super.didUpdateWidget(old);
+    // key 相同（lib_tile_<id>）时 model 引用变化 = 覆盖导入换了几何/色；
+    // generate 按内容哈希+色版本自失效，这里只需重触发并清旧图。
+    if (!identical(old.model, widget.model) && old.model.id == widget.model.id) {
+      _file = null;
+      _done = false;
+      _resolve();
+    }
+  }
+
+  Future<void> _resolve() async {
+    final f = await LibThumb.generate(widget.model);
+    if (!mounted) return;
+    setState(() {
+      _file = f;
+      _done = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = _file;
+    if (!_done || f == null) {
+      // 生成中 / 失败 → 老占位图标（accent 色，与 ModelTile 用户模型占位一致）。
+      return const Icon(
+        Icons.view_in_ar,
+        color: JiajiaColors.accent,
+        size: 26,
+      );
+    }
+    return Image.file(
+      f,
+      width: 64,
+      height: 64,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => const Icon(
+        Icons.view_in_ar,
+        color: JiajiaColors.text2,
+        size: 26,
+      ),
+    );
+  }
+}
+
 /// 网格里的「导入」tile（模块各叶子菜单 / 用户素材共用）。
 class _ModelImportTile extends StatelessWidget {
   final String cat;
@@ -6724,7 +6689,7 @@ class _ModelImportTile extends StatelessWidget {
   }
 }
 
-/// 模块二级素材网格（门/窗/梁柱/楼梯/特殊墙窗/庭院）。
+/// 模块二级素材网格（门/窗/梁柱/楼梯/庭院）。
 /// 网格 = 导入 tile + 系统素材 + 同叶子分类的用户模型；长按 tile 导出单件 JSON。
 class _ModelMenuSheet extends StatefulWidget {
   final String cat;
@@ -6913,6 +6878,8 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
               mainAxisSpacing: 8,
+              // 64px 缩略图 + 双行小字 + CC-BY 角标需 ~124 高，固定格高防溢出。
+              mainAxisExtent: 136,
             ),
             itemCount: 1 + total,
             itemBuilder: (_, j) {
@@ -6932,6 +6899,9 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
                   label: m.label,
                   specText: m.specText,
                   iconPath: m.icon,
+                  thumbPath: m.modelId == null
+                      ? null
+                      : 'assets/models3d/thumb_${m.modelId}.png',
                   fallbackIcon: m.place == ModelPlace.wall
                       ? Icons.open_in_full
                       : Icons.category,
@@ -6948,6 +6918,7 @@ class _ModelMenuSheetState extends State<_ModelMenuSheet> {
                 key: ValueKey('lib_tile_${m.id}'),
                 label: m.name,
                 specText: _libSpecText(m),
+                leadingOverride: _LibThumbImage(m),
                 fallbackIcon: Icons.view_in_ar,
                 isUser: true,
                 onTap: () {
@@ -7142,6 +7113,8 @@ class _UserAssetsSheetState extends State<_UserAssetsSheet> {
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
               mainAxisSpacing: 8,
+              // 64px 缩略图 + 双行小字 + CC-BY 角标需 ~124 高，固定格高防溢出。
+              mainAxisExtent: 136,
             ),
             itemCount: 1 + libs.length,
             itemBuilder: (_, j) {
@@ -7157,6 +7130,7 @@ class _UserAssetsSheetState extends State<_UserAssetsSheet> {
                 key: ValueKey('lib_tile_${m.id}'),
                 label: m.name,
                 specText: _libSpecText(m),
+                leadingOverride: _LibThumbImage(m),
                 fallbackIcon: Icons.view_in_ar,
                 isUser: true,
                 onTap: () {
